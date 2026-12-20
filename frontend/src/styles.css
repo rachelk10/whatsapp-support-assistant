@@ -1,0 +1,75 @@
+:root {
+  font-family: system-ui, "Segoe UI", Arial, sans-serif;
+  color: #222;
+  background: #f5f5f4;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 24rem;
+  margin: 10vh auto 0;
+  padding: 1.5rem;
+}
+
+h1 {
+  font-size: 1.4rem;
+}
+
+form,
+section,
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+label {
+  gap: 0.25rem;
+}
+
+input,
+button {
+  font: inherit;
+  padding: 0.6rem;
+  border: 1px solid #999;
+  border-radius: 6px;
+}
+
+button {
+  color: #fff;
+  background: #35524a;
+  border-color: #35524a;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+}
+
+button.secondary {
+  margin-top: 1.5rem;
+  color: inherit;
+  background: none;
+  border-color: #999;
+}
+
+.error {
+  margin: 0;
+  color: #a11;
+}
+
+.qr {
+  align-self: center;
+}
+
+code {
+  overflow-wrap: anywhere;
+  text-align: center;
+}

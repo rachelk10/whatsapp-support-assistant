@@ -1,0 +1,24 @@
+# Non-secret settings. Secrets come from environment variables only.
+# Any value can be overridden by an environment variable, e.g. AUTH__SESSION_DAYS=3.
+
+# Shown in the authenticator app. Replace with the real business name.
+business_name = "שם העסק"
+
+[auth]
+session_days = 7
+min_password_length = 12
+# Failed attempts allowed inside the window before login or MFA is blocked.
+failure_window_minutes = 15
+max_failures_per_account = 5
+max_failures_per_ip = 20
+
+[worker]
+heartbeat_seconds = 15
+# /health reports the Worker as down when its last heartbeat is older than this.
+heartbeat_max_age_seconds = 60
+
+[knowledge]
+# Mounted by docker-compose.yml, so the files change without building an image.
+directory = "/knowledge_base"
+# The whole base is sent to the model. Above this size sync-knowledge prints a warning.
+max_characters = 25000

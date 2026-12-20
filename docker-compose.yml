@@ -1,0 +1,101 @@
+name: wigbot
+
+x-backend: &backend
+  image: wigbot-backend
+  # Built by the migrate service only. Parallel builds of one image name collide.
+  pull_policy: never
+  environment: &backend-env
+    ENVIRONMENT: ${ENVIRONMENT:-prod}
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+    ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env}
+    COOKIE_SECURE: ${COOKIE_SECURE:-true}
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the temporary server of the first start listens on a socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  # Runs once and exits. The other backend services wait for it.
+  migrate:
+    <<: *backend
+    pull_policy: build
+    build:
+      context: ./backend
+      target: runtime
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    <<: *backend
+    environment:
+      <<: *backend-env
+      # The API is reachable only through the frontend proxy, which sets the client address.
+      FORWARDED_ALLOW_IPS: "*"
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    volumes:
+      - ./knowledge_base:/knowledge_base:ro
+    restart: unless-stopped
+
+  worker:
+    <<: *backend
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    image: wigbot-frontend
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  # docker compose run --rm tests
+  tests:
+    profiles: ["test"]
+    build:
+      context: ./backend
+      target: dev
+    image: wigbot-backend-dev
+    environment:
+      ENVIRONMENT: dev
+      DATABASE_URL: postgresql+asyncpg://test:test@test-db:5432/wigbot_test
+    volumes:
+      - ./backend:/srv
+      - ./knowledge_base:/knowledge_base:ro
+    depends_on:
+      test-db: { condition: service_healthy }
+
+  test-db:
+    profiles: ["test"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: wigbot_test
+    # In memory: test data never reaches the disk or the real database.
+    tmpfs: /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U test -d wigbot_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  db-data:
