@@ -1,30 +1,79 @@
-"""Worker process. In stage 1 it only reports that it is alive."""
+"""Worker process: processes incoming messages, sends outgoing ones and scans timers.
+
+One process in the first version. No queue or scheduler: it polls the database.
+"""
 
 import asyncio
 import logging
 import signal
+import time
 
 from app.config import get_settings
 from app.db.session import get_engine, get_sessionmaker
 from app.health import record_heartbeat
+from app.llm.service import LLMService, get_provider
 from app.logging import setup_logging
+from app.outbox import send_next
+from app.pipeline.processor import process_next, reset_stuck
 
 logger = logging.getLogger(__name__)
 
+# At most this many items per kind in one poll, so the heartbeat is never starved.
+BATCH = 20
+
 
 async def run(stop: asyncio.Event) -> None:
-    interval = get_settings().worker.heartbeat_seconds
+    settings = get_settings().worker
+    sessionmaker = get_sessionmaker()
+    llm = LLMService(get_provider(), sessionmaker)
+    next_heartbeat = next_scan = 0.0
     while not stop.is_set():
+        now = time.monotonic()
+        if now >= next_heartbeat:
+            next_heartbeat = now + settings.heartbeat_seconds
+            await _guard("heartbeat", _heartbeat())
+        if now >= next_scan:
+            next_scan = now + settings.timer_scan_seconds
+            await _guard("timer scan", _scan_timers())
+        await _guard("processing", _repeat(lambda: process_next(llm)))
+        await _guard("sending", _repeat(_send_one))
         try:
-            async with get_sessionmaker()() as db:
-                await record_heartbeat(db)
-        except Exception:
-            # A database outage must not kill the Worker. It tries again next round.
-            logger.exception("heartbeat failed")
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=interval)
+            await asyncio.wait_for(stop.wait(), timeout=settings.poll_seconds)
         except TimeoutError:
             pass
+
+
+async def _guard(name: str, task) -> None:
+    # A database outage must not kill the Worker. It tries again next round.
+    try:
+        await task
+    except Exception:
+        logger.exception(f"{name} failed")
+
+
+async def _repeat(step) -> None:
+    for _ in range(BATCH):
+        if not await step():
+            return
+
+
+async def _heartbeat() -> None:
+    async with get_sessionmaker()() as db:
+        await record_heartbeat(db)
+
+
+async def _scan_timers() -> None:
+    async with get_sessionmaker()() as db:
+        reset = await reset_stuck(db)
+    if reset:
+        logger.warning(
+            "messages stuck in processing returned to pending", extra={"fields": {"count": reset}}
+        )
+
+
+async def _send_one() -> bool:
+    async with get_sessionmaker()() as db:
+        return await send_next(db)
 
 
 async def main() -> None:

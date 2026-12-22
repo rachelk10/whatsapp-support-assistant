@@ -37,4 +37,9 @@ def create_app() -> FastAPI:
     register_error_handlers(app)
     app.include_router(health_router)
     app.include_router(auth_router, prefix="/api/v1")
+    if not is_prod:
+        # Not registered at all in production, rather than disabled by a setting.
+        from app.routes.test_chat import router as test_chat_router
+
+        app.include_router(test_chat_router, prefix="/api/v1")
     return app

@@ -1,6 +1,7 @@
 """Application settings: secrets from the environment, everything else from app.toml."""
 
 import os
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -29,11 +30,50 @@ class AuthSettings(BaseModel):
 class WorkerSettings(BaseModel):
     heartbeat_seconds: float = Field(gt=0)
     heartbeat_max_age_seconds: int = Field(gt=0)
+    poll_seconds: float = Field(gt=0)
+    timer_scan_seconds: float = Field(gt=0)
 
 
 class KnowledgeSettings(BaseModel):
     directory: Path
     max_characters: int = Field(gt=0)
+
+
+class LLMSettings(BaseModel):
+    provider: Literal["openai"]
+    # A dated snapshot, so the model does not change under the bot.
+    model: str
+    timeout_seconds: float = Field(gt=0)
+    # US dollars per million tokens, for LLMCallLog.cost_estimate.
+    input_price_per_million: Decimal = Field(ge=0)
+    output_price_per_million: Decimal = Field(ge=0)
+    # Calls stop when the estimated cost of the current month reaches the cap.
+    monthly_cost_cap: Decimal = Field(gt=0)
+    history_messages: int = Field(gt=0)
+
+
+class PipelineSettings(BaseModel):
+    debounce_seconds: float = Field(ge=0)
+    stuck_minutes: int = Field(gt=0)
+    max_attempts: int = Field(gt=0)
+    # How many times the answer is prepared again when the customer writes meanwhile.
+    max_restarts: int = Field(ge=0)
+    rate_limit_per_hour: int = Field(gt=0)
+    rate_limit_per_day: int = Field(gt=0)
+    inactive_days: int = Field(gt=0)
+
+
+class OutboxSettings(BaseModel):
+    # Seconds to wait before each further attempt. Its length is the number of retries.
+    backoff_seconds: list[float] = Field(min_length=1)
+
+
+class AnswerCheckSettings(BaseModel):
+    max_characters: int = Field(gt=0)
+    # Phone numbers, emails and links the bot may always give, besides the knowledge base.
+    allowed_contacts: list[str]
+    # Wording of a promise. Allowed only when it appears in the knowledge base.
+    promise_phrases: list[str]
 
 
 class Settings(BaseSettings):
@@ -44,12 +84,19 @@ class Settings(BaseSettings):
     database_url: SecretStr
     encryption_key: SecretStr
     cookie_secure: bool = True
+    openai_api_key: SecretStr | None = None
 
     # config/app.toml.
     business_name: str
     auth: AuthSettings
     worker: WorkerSettings
     knowledge: KnowledgeSettings
+    llm: LLMSettings
+    pipeline: PipelineSettings
+    outbox: OutboxSettings
+    answer_checks: AnswerCheckSettings
+    # Default wording of the customer-facing templates. A row in message_templates overrides it.
+    templates_file: Path = Path(__file__).resolve().parent.parent / "config" / "templates.toml"
 
     @classmethod
     def settings_customise_sources(

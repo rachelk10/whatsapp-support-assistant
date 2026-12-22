@@ -14,6 +14,43 @@ export interface MfaSetup {
   otpauth_uri: string;
 }
 
+export interface TestCustomer {
+  id: number;
+  name: string | null;
+}
+
+export interface ChatMessage {
+  id: number;
+  direction: "inbound" | "outbound";
+  sender_role: "customer" | "bot" | "secretary" | "system";
+  text: string | null;
+  processing_status: string | null;
+  delivery_status: string | null;
+  created_at: string;
+  metadata: Record<string, unknown>;
+}
+
+export interface ChatInquiry {
+  id: number;
+  type: string;
+  status: string;
+  priority: "normal" | "urgent";
+  handoff_reason: string | null;
+  created_at: string;
+}
+
+export interface Chat {
+  customer: TestCustomer;
+  conversation: {
+    id: number;
+    status: "active" | "closed";
+    human_handling: boolean;
+    awaiting_human: boolean;
+  } | null;
+  messages: ChatMessage[];
+  inquiries: ChatInquiry[];
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -44,6 +81,26 @@ export const api = {
   mfaSetup: () => request<MfaSetup>("POST", "/auth/mfa/setup"),
   mfaEnable: (code: string) => request<Me>("POST", "/auth/mfa/enable", { code }),
   mfaVerify: (code: string) => request<Me>("POST", "/auth/mfa/verify", { code }),
+};
+
+const chat = (id: number) => `/test-chat/customers/${id}`;
+
+export const testChat = {
+  customers: () => request<TestCustomer[]>("GET", "/test-chat/customers"),
+  createCustomer: (name: string) =>
+    request<TestCustomer>("POST", "/test-chat/customers", { name }),
+  get: (id: number) => request<Chat>("GET", chat(id)),
+  sendAsCustomer: (id: number, text: string) =>
+    request<{ duplicate: boolean }>("POST", `${chat(id)}/messages`, {
+      text,
+      // Only in a secure context (https or localhost); otherwise the server makes one.
+      client_message_id: typeof crypto.randomUUID === "function" ? crypto.randomUUID() : undefined,
+    }),
+  sendAsSecretary: (id: number, text: string) =>
+    request<void>("POST", `${chat(id)}/secretary-messages`, { text }),
+  takeOver: (id: number) => request<void>("POST", `${chat(id)}/handling`),
+  returnToBot: (id: number) => request<void>("POST", `${chat(id)}/return-to-bot`),
+  reset: (id: number) => request<void>("POST", `${chat(id)}/reset`),
 };
 
 const MESSAGES: Record<string, string> = {

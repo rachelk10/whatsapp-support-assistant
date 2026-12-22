@@ -15,9 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 os.environ.setdefault("ENVIRONMENT", "dev")
 os.environ["ENCRYPTION_KEY"] = Fernet.generate_key().decode()
 
+from app.config import get_settings  # noqa: E402
 from app.db.base import Base  # noqa: E402
 from app.db.session import get_engine, get_sessionmaker  # noqa: E402
+from app.llm.service import LLMService  # noqa: E402
 from app.main import create_app  # noqa: E402
+from tests.fakes import FakeProvider  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -60,3 +63,18 @@ async def client() -> AsyncIterator[AsyncClient]:
     transport = ASGITransport(create_app())
     async with AsyncClient(transport=transport, base_url="https://test") as http:
         yield http
+
+
+@pytest.fixture
+def fake() -> FakeProvider:
+    return FakeProvider()
+
+
+@pytest.fixture
+def llm(fake: FakeProvider) -> LLMService:
+    return LLMService(fake, get_sessionmaker())
+
+
+@pytest.fixture
+def no_debounce(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(get_settings().pipeline, "debounce_seconds", 0)

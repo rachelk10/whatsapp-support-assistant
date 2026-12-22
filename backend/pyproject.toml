@@ -15,6 +15,8 @@ dependencies = [
   # TOTP codes; fastapi-users has no MFA support.
   "pyotp>=2.9",
   "cryptography>=43",
+  # The LLM provider. Used only inside app/llm/openai_provider.py.
+  "openai>=3.74,<4",
 ]
 
 [project.optional-dependencies]

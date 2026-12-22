@@ -73,3 +73,155 @@ code {
   overflow-wrap: anywhere;
   text-align: center;
 }
+
+main.wide {
+  max-width: 72rem;
+  margin-top: 1rem;
+}
+
+select {
+  font: inherit;
+  padding: 0.6rem;
+  border: 1px solid #999;
+  border-radius: 6px;
+  background: #fff;
+}
+
+h2 {
+  font-size: 1.1rem;
+  margin: 0.5rem 0 0;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: flex-end;
+}
+
+.text-form {
+  flex-direction: row;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.text-form label {
+  flex: 1;
+}
+
+.chat-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 1rem;
+}
+
+@media (max-width: 50rem) {
+  .chat-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.chat,
+.state {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.state {
+  padding: 1rem;
+  background: #fff;
+  border-radius: 8px;
+}
+
+.state dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0;
+}
+
+.state dd {
+  margin: 0;
+}
+
+.buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.buttons .secondary {
+  margin-top: 0;
+}
+
+.messages {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 20rem;
+  max-height: 60vh;
+  overflow-y: auto;
+  margin: 0;
+  padding: 1rem;
+  list-style: none;
+  background: #e7e5e0;
+  border-radius: 8px;
+}
+
+.message {
+  max-width: 85%;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: #fff;
+}
+
+/* Customer messages on the right (start in RTL), staff on the left. */
+.message.customer {
+  align-self: flex-start;
+}
+
+.message.bot,
+.message.secretary {
+  align-self: flex-end;
+  background: #dcefe6;
+}
+
+.message.secretary {
+  background: #e3e7f5;
+}
+
+.message.cancelled,
+.message.failed {
+  opacity: 0.6;
+  text-decoration: line-through;
+}
+
+.message .meta {
+  font-size: 0.8rem;
+  color: #555;
+}
+
+.message .text {
+  white-space: pre-wrap;
+}
+
+.message pre {
+  max-height: 20rem;
+  overflow: auto;
+  font-size: 0.75rem;
+  text-align: left;
+}
+
+.inquiries {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+}
+
+.inquiries .urgent {
+  color: #a11;
+}
+
+.empty {
+  color: #666;
+}

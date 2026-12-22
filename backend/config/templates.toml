@@ -1,0 +1,23 @@
+# Default wording of the fixed messages the bot sends. Feminine address.
+# An active row with the same key in the message_templates table replaces the wording here.
+# {business_name} is replaced by business_name from app.toml.
+# Fixed templates do not go through the answer checks, so they must not contain a price,
+# date or promise.
+
+# Sent once, before the first bot answer in a conversation.
+greeting = "שלום, כאן העוזר האוטומטי של {business_name}. השיחה נשמרת כדי שנוכל לטפל בפנייה שלך. אשמח לעזור, או לרשום את הפרטים כדי שהמזכירה תחזור אלייך."
+
+# A price question with no approved price in the knowledge base.
+price_response = "המחיר תלוי בפרטי הפאה והבקשה, ולכן המזכירה תחזור אליך עם הצעה מדויקת."
+
+# A question with no answer in the knowledge base.
+no_information = "אין לי מידע מאושר בנושא הזה. העברתי את השאלה למזכירה, והיא תחזור אלייך."
+
+# The model failed or the monthly cost cap was reached.
+llm_failure = "נתקלתי בבעיה. העברתי את הפנייה למזכירה, והיא תחזור אלייך."
+
+# A regular handoff to the secretary.
+escalation = "העברתי את הפנייה למזכירה, והיא תחזור אלייך."
+
+# An urgent handoff: a complaint, a refund, or a request for a representative.
+escalation_urgent = "אני מצטער שנתקלת בזה. העברתי את הפנייה לטיפול ישיר של המזכירה, והיא תחזור אלייך בהקדם."

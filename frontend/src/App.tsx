@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, errorText, type Me } from "./api";
 import { CodeForm, LoginForm, MfaSetupForm } from "./auth";
+import { TestChat } from "./testChat";
 
 export function App() {
   // undefined while loading, null when logged out.
@@ -33,7 +34,7 @@ export function App() {
   }
 
   return (
-    <main>
+    <main className={me?.state === "ok" && me.role === "owner" ? "wide" : undefined}>
       {error && (
         <p className="error" role="alert">
           {error} <button onClick={() => void load()}>ניסיון נוסף</button>
@@ -51,6 +52,7 @@ export function App() {
           <p>{me.role === "owner" ? "בעלת העסק" : "מזכירה"}</p>
         </section>
       )}
+      {me?.state === "ok" && me.role === "owner" && <TestChat />}
       {me && (
         <button className="secondary" onClick={() => void logout()}>
           יציאה

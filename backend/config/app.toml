@@ -16,9 +16,76 @@ max_failures_per_ip = 20
 heartbeat_seconds = 15
 # /health reports the Worker as down when its last heartbeat is older than this.
 heartbeat_max_age_seconds = 60
+# How often the Worker looks for messages to process and to send.
+poll_seconds = 1
+# How often the Worker scans timers, such as messages stuck in processing.
+timer_scan_seconds = 60
 
 [knowledge]
 # Mounted by docker-compose.yml, so the files change without building an image.
 directory = "/knowledge_base"
 # The whole base is sent to the model. Above this size sync-knowledge prints a warning.
 max_characters = 25000
+
+[llm]
+provider = "openai"
+model = "gpt-4.1-mini-2025-04-14"
+timeout_seconds = 30
+# US dollars per million tokens. Update together with the model.
+input_price_per_million = "0.40"
+output_price_per_million = "1.60"
+# US dollars. Enforced: no model calls once the month's estimated cost reaches it.
+monthly_cost_cap = "10"
+# Earlier messages of the conversation sent to the model as context.
+history_messages = 20
+
+[pipeline]
+# A conversation is processed only this long after its last customer message.
+debounce_seconds = 4
+# A message left in processing this long returns to pending.
+stuck_minutes = 5
+# Processing attempts before a message is marked failed and handed to the secretary.
+max_attempts = 3
+max_restarts = 2
+rate_limit_per_hour = 30
+rate_limit_per_day = 150
+# A customer message after this long without messages opens a new conversation.
+inactive_days = 7
+
+[outbox]
+backoff_seconds = [5, 30, 120, 600]
+
+[answer_checks]
+max_characters = 600
+allowed_contacts = []
+promise_phrases = [
+  "מובטח",
+  "מבטיחה",
+  "מבטיחים",
+  "אני מבטיח",
+  "מתחייבת",
+  "מתחייבים",
+  "אני מתחייב",
+  "בוודאות",
+  "נחזיר לך",
+  "נחזיר את הכסף",
+  "תקבלי החזר",
+  "תקבלי את הכסף",
+  "יוחזר",
+  "זיכוי מלא",
+  "יישלח מחר",
+  "ישלח מחר",
+  "תישלח מחר",
+  "נשלח מחר",
+  "יגיע מחר",
+  "תגיע מחר",
+  "יהיה מוכן עד",
+  "תהיה מוכנה עד",
+  "תהיה מוכנה מחר",
+  "יהיה מוכן מחר",
+  "guarantee",
+  "promise",
+  "will be shipped",
+  "will be ready by",
+  "will refund",
+]
