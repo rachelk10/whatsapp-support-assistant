@@ -22,6 +22,8 @@ class AuthSettings(BaseModel):
     failure_window_minutes: int = Field(gt=0)
     max_failures_per_account: int = Field(gt=0)
     max_failures_per_ip: int = Field(gt=0)
+    # Development only: no two-step authentication for anyone. Refused in other environments.
+    skip_mfa: bool = False
 
 
 class WorkerSettings(BaseModel):
@@ -68,4 +70,12 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    settings = Settings()
+    check_settings(settings)
+    return settings
+
+
+def check_settings(settings: Settings) -> None:
+    # Checked here and not in a validator, whose error message would include the secrets.
+    if settings.auth.skip_mfa and settings.environment != "dev":
+        raise RuntimeError("AUTH__SKIP_MFA is allowed only when ENVIRONMENT=dev")

@@ -8,6 +8,7 @@ from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.users import fastapi_users
+from app.config import get_settings
 from app.db.session import get_db
 from app.errors import ApiError
 from app.models import AuthSession, User
@@ -27,6 +28,8 @@ class Login:
 
     @property
     def state(self) -> AuthState:
+        if get_settings().auth.skip_mfa:
+            return AuthState.OK
         if self.user.mfa_enabled:
             return AuthState.OK if self.session.mfa_verified else AuthState.MFA_REQUIRED
         if self.user.role == UserRole.OWNER:

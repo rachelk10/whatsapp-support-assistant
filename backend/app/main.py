@@ -1,5 +1,6 @@
 """FastAPI application."""
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -17,6 +18,8 @@ from app.middleware import RequestContextMiddleware
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     setup_logging()
+    if get_settings().auth.skip_mfa:
+        logging.getLogger(__name__).warning("two-step authentication is off (AUTH__SKIP_MFA)")
     yield
     await get_engine().dispose()
 

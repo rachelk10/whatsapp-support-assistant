@@ -9,7 +9,7 @@ from sqlalchemy import select, text
 from app import audit
 from app.auth.deps import require_owner, require_staff
 from app.cli import CommandError, create_user, reset_mfa, set_password, set_role
-from app.config import get_settings
+from app.config import check_settings, get_settings
 from app.main import create_app
 from app.models import AuditLog, User
 from app.models.enums import UserRole
@@ -226,3 +226,19 @@ async def test_reset_mfa_requires_a_new_setup(client, owner, db):
     assert (await client.get("/owner")).status_code == 401
     await log_in(client, OWNER)
     assert await state(client) == "mfa_setup_required"
+
+
+async def test_skip_mfa_lets_the_owner_in_without_a_code(client, owner, monkeypatch):
+    monkeypatch.setattr(get_settings().auth, "skip_mfa", True)
+    await log_in(client, OWNER)
+    assert await state(client) == "ok"
+    assert (await client.get("/owner")).status_code == 200
+
+
+@pytest.mark.parametrize("environment", ["staging", "prod"])
+def test_skip_mfa_is_refused_outside_development(environment):
+    settings = get_settings().model_copy(deep=True)
+    settings.environment = environment
+    settings.auth.skip_mfa = True
+    with pytest.raises(RuntimeError, match="AUTH__SKIP_MFA"):
+        check_settings(settings)
