@@ -67,10 +67,22 @@ PRICE_WORDS = re.compile(
 )
 MONEY_WINDOW = 15
 
+# Hebrew months. אב, שבט and אדר are also ordinary words, so they count as a month only
+# next to a day ("15 באב", "ט' באב") or after the word "חודש".
+DISTINCT_MONTHS = "תשרי|מרחשוון|מרחשון|חשוון|חשון|כסליו|כסלו|טבת|ניסן|אייר|סיוון|סיון|תמוז|אלול"
+AMBIGUOUS_MONTHS = "אב|שבט|אדר"
+MONTH_SPELLINGS = {
+    "מרחשוון": "חשוון",
+    "מרחשון": "חשוון",
+    "חשון": "חשוון",
+    "כסליו": "כסלו",
+    "סיון": "סיוון",
+}
+
 DAY_OR_MONTH = re.compile(
     r"\b(?:(?:ב|ו|ה|ל|מ)?יום|(?:ב|ו|ה)?ימי)\s+(?:ראשון|שני|שלישי|רביעי|חמישי|שישי)\b"
     r"|\b(?:ב|ו|ה|ל|מ)?(?:שבת|ינואר|פברואר|מרץ|מרס|אפריל|יוני|יולי|אוגוסט|ספטמבר|אוקטובר"
-    r"|נובמבר|דצמבר|פסח|סוכות|חנוכה|פורים|שבועות|ראש השנה|יום כיפור)\b"
+    r"|נובמבר|דצמבר|פסח|סוכות|חנוכה|פורים|שבועות|ראש השנה|יום כיפור|" + DISTINCT_MONTHS + r")\b"
     r"|\b(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday|january|february|march"
     r"|april|june|july|august|september|october|november|december)\b",
     re.IGNORECASE,
@@ -82,6 +94,17 @@ RELATIVE_DATE = re.compile(
     re.IGNORECASE,
 )
 HEBREW_PREFIX = re.compile(r"^(?:ב|ו|ה|ל|מ)(?=\S{3,})")
+# A day in Hebrew letters and a Hebrew month: "כ"ה בכסלו", "בט' באב", "י"ב באדר ב'".
+# The day and the month together must be approved, not only the month.
+HEBREW_DATE = re.compile(
+    r"(?<![א-ת\"'])[בלמו]?(?P<day>[א-ת]{1,2}[\"'][א-ת]?)\s+[בלמ]?"
+    r"(?P<month>" + DISTINCT_MONTHS + "|" + AMBIGUOUS_MONTHS + r")(?![א-ת])(?:\s+[אב]'(?![א-ת]))?"
+)
+# אב, שבט or אדר after a day in digits ("15 בשבט") or after "חודש". The digits are checked
+# with the other numbers.
+AMBIGUOUS_MONTH_IN_DATE = re.compile(
+    r"(?:(?<!\d)\d{1,2}\s+[בל]?|(?<![א-ת])ב?חודש\s+)(?P<month>" + AMBIGUOUS_MONTHS + r")(?![א-ת])"
+)
 
 
 def normalize(text: str) -> str:
@@ -209,7 +232,14 @@ def _check_words(answer: str, knowledge: str, customer: str) -> list[Violation]:
         # For "ביום שני" the day name is what must be approved.
         words = match[0].split()
         name = words[-1] if HEBREW_PREFIX.sub("", words[0]) in ("יום", "ימי") else match[0]
-        if not (_word_in(name, knowledge) or _word_in(name, customer)):
+        if not any(_day_or_month_in(name, source) for source in (knowledge, customer)):
+            violations.append(Violation(CheckCode.DATE_TIME, match[0]))
+    approved_dates = _hebrew_dates(knowledge) | _hebrew_dates(customer)
+    for match in HEBREW_DATE.finditer(answer):
+        if (match["day"], _month_key(match["month"])) not in approved_dates:
+            violations.append(Violation(CheckCode.DATE_TIME, match[0]))
+    for match in AMBIGUOUS_MONTH_IN_DATE.finditer(answer):
+        if not (_has_month(match["month"], knowledge) or _has_month(match["month"], customer)):
             violations.append(Violation(CheckCode.DATE_TIME, match[0]))
     violations += [
         Violation(CheckCode.DATE_TIME, match[0])
@@ -217,6 +247,28 @@ def _check_words(answer: str, knowledge: str, customer: str) -> list[Violation]:
         if not _word_in(match[0], knowledge)
     ]
     return violations
+
+
+def _month_key(month: str) -> str:
+    return MONTH_SPELLINGS.get(month, month)
+
+
+def _hebrew_dates(text: str) -> set[tuple[str, str]]:
+    return {(m["day"], _month_key(m["month"])) for m in HEBREW_DATE.finditer(text)}
+
+
+def _day_or_month_in(name: str, text: str) -> bool:
+    month = re.sub(r"^[בולהמ](?=" + DISTINCT_MONTHS + r")", "", name)
+    if re.fullmatch(DISTINCT_MONTHS, month):
+        # כסלו and כסליו are the same month.
+        spellings = [m for m in DISTINCT_MONTHS.split("|") if _month_key(m) == _month_key(month)]
+        return any(_has_month(spelling, text) for spelling in spellings)
+    return _word_in(name, text)
+
+
+def _has_month(month: str, text: str) -> bool:
+    """The month as a whole word, so that אב is not found inside אבל."""
+    return re.search(rf"(?<![א-ת])[בולהמ]?{month}(?![א-ת])", text) is not None
 
 
 def _near_currency(text: str, start: int, end: int) -> bool:

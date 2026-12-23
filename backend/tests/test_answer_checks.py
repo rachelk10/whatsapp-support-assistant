@@ -18,6 +18,8 @@ KNOWLEDGE = """שם העסק
 רחוב הדוגמה 1, עיר לדוגמה.
 אפשר לאסוף מהסטודיו?
 כן, בתיאום מראש ובלי עלות.
+מתי הסטודיו סגור?
+בט' באב הסטודיו סגור. בחודש אלול יש עומס, וכדאי להזמין לפני כ"ה בכסלו.
 """
 
 
@@ -163,3 +165,37 @@ def test_allowed_contacts_from_settings():
     )
     sources = ApprovedSources("")
     assert check_answer("אפשר להתקשר ל-03-5555555", sources, "he", settings) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "בט' באב הסטודיו סגור.",
+        "בחודש אלול יש עומס.",
+        'כדאי להזמין לפני כ"ה בכסלו.',
+        "כדאי להזמין לפני כ״ה בכסליו.",
+        # אב, שבט and אדר as ordinary words.
+        "אפשר להגיע עם אב המשפחה.",
+        "יש לנו לקוחות מכל שבט ומכל עדה.",
+        "אבל אשמח לעזור בשאלה אחרת.",
+    ],
+)
+def test_approved_hebrew_dates_and_ordinary_words_pass(text):
+    assert codes(text) == set()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ההזמנה תהיה מוכנה בניסן.",
+        "המזכירה תחזור אלייך אחרי תשרי.",
+        'אפשר להגיע בי"ב בטבת.',
+        "בי' באב הסטודיו סגור.",
+        'אפשר להגיע בכ"ו בכסלו.',
+        "נחזור אלייך בחודש אדר.",
+        "ההזמנה תהיה מוכנה עד 15 בשבט.",
+        "אפשר להגיע בט' באדר ב'.",
+    ],
+)
+def test_unapproved_hebrew_dates_are_blocked(text):
+    assert CheckCode.DATE_TIME in codes(text)
