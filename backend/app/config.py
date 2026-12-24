@@ -63,6 +63,16 @@ class PipelineSettings(BaseModel):
     inactive_days: int = Field(gt=0)
 
 
+class WorkflowSettings(BaseModel):
+    idle_partial_hours: float = Field(gt=0)
+    same_request_days: int = Field(gt=0)
+    max_asks_per_field: int = Field(gt=0)
+    # Related details asked in one question. The name is always asked alone.
+    fields_per_question: int = Field(ge=1, le=2)
+    max_unclear: int = Field(gt=0)
+    summary_value_characters: int = Field(gt=0)
+
+
 class OutboxSettings(BaseModel):
     # Seconds to wait before each further attempt. Its length is the number of retries.
     backoff_seconds: list[float] = Field(min_length=1)
@@ -93,10 +103,13 @@ class Settings(BaseSettings):
     knowledge: KnowledgeSettings
     llm: LLMSettings
     pipeline: PipelineSettings
+    workflow: WorkflowSettings
     outbox: OutboxSettings
     answer_checks: AnswerCheckSettings
     # Default wording of the customer-facing templates. A row in message_templates overrides it.
     templates_file: Path = Path(__file__).resolve().parent.parent / "config" / "templates.toml"
+    # Hebrew names of the collected details and their values, for summaries.
+    labels_file: Path = Path(__file__).resolve().parent.parent / "config" / "labels.toml"
 
     @classmethod
     def settings_customise_sources(

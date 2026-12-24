@@ -225,3 +225,10 @@ h2 {
 .empty {
   color: #666;
 }
+
+.inquiry-summary {
+  margin: 0.25rem 0 0.5rem;
+  white-space: pre-wrap;
+  font-family: inherit;
+  color: #222;
+}

@@ -72,7 +72,8 @@ async def conversation_of(db) -> Conversation:
     return await db.scalar(select(Conversation).order_by(Conversation.id.desc()).limit(1))
 
 
-async def bot_texts(db, status: DeliveryStatus = DeliveryStatus.QUEUED) -> list[str]:
+async def sent_texts(db, status: DeliveryStatus = DeliveryStatus.QUEUED) -> list[str]:
+    """The bot's messages as written to the Outbox."""
     db.expire_all()
     return list(
         await db.scalars(
@@ -81,6 +82,15 @@ async def bot_texts(db, status: DeliveryStatus = DeliveryStatus.QUEUED) -> list[
             .order_by(Message.id)
         )
     )
+
+
+async def bot_texts(db, status: DeliveryStatus = DeliveryStatus.QUEUED) -> list[str]:
+    """The bot's messages, without the greeting that opens the first one."""
+    texts = await sent_texts(db, status)
+    opening = await template(db, TemplateKey.GREETING) + "\n\n"
+    if texts and texts[0].startswith(opening):
+        texts[0] = texts[0].removeprefix(opening)
+    return texts
 
 
 async def inbound(db) -> list[Message]:
@@ -108,7 +118,9 @@ async def test_a_price_in_the_knowledge_base_is_answered(db, llm, fake, customer
     await send(customer, "כמה עולה סירוק?")
     await run(llm)
 
-    assert await bot_texts(db) == [await template(db, TemplateKey.GREETING), PRICE_ANSWER]
+    greeting = await template(db, TemplateKey.GREETING)
+    # One message: the greeting opens the answer.
+    assert await sent_texts(db) == [f"{greeting}\n\n{PRICE_ANSWER}"]
     assert [m.processing_status for m in await inbound(db)] == [ProcessingStatus.DONE]
     assert await inquiries(db) == []
     assert not (await conversation_of(db)).human_handling
@@ -126,7 +138,7 @@ async def test_a_price_not_in_the_knowledge_base_goes_to_the_secretary(
     await send(customer, "כמה עולה פאה חדשה?")
     await run(llm)
 
-    assert (await bot_texts(db))[1] == await template(db, TemplateKey.PRICE_RESPONSE)
+    assert (await bot_texts(db))[0] == await template(db, TemplateKey.PRICE_RESPONSE)
     (inquiry,) = await inquiries(db)
     assert (inquiry.type, inquiry.priority) == (InquiryType.PRICE_QUESTION, InquiryPriority.NORMAL)
     conversation = await conversation_of(db)
@@ -140,7 +152,7 @@ async def test_an_answer_that_names_no_knowledge_record_is_not_trusted(
     fake.on(Answer, answer(PRICE_ANSWER, [prices.id + 1000]))
     await send(customer, "כמה עולה סירוק?")
     await run(llm)
-    assert (await bot_texts(db))[1] == await template(db, TemplateKey.PRICE_RESPONSE)
+    assert (await bot_texts(db))[0] == await template(db, TemplateKey.PRICE_RESPONSE)
 
 
 async def test_an_invented_price_is_rephrased_once_then_handed_off(db, llm, fake, customer, prices):
@@ -150,7 +162,7 @@ async def test_an_invented_price_is_rephrased_once_then_handed_off(db, llm, fake
     await run(llm)
 
     texts = await bot_texts(db)
-    assert texts[1] == await template(db, TemplateKey.ESCALATION)
+    assert texts[0] == await template(db, TemplateKey.ESCALATION)
     assert not any("900" in text for text in texts)
     (inquiry,) = await inquiries(db)
     assert inquiry.handoff_reason == HandoffReason.VALIDATION_FAILED
@@ -175,9 +187,9 @@ async def test_a_blocked_answer_that_is_fixed_is_sent(db, llm, fake, customer, p
     await send(customer, "כמה עולה סירוק ומתי יהיה מוכן?")
     await run(llm)
 
-    assert (await bot_texts(db))[1] == PRICE_ANSWER
+    assert (await bot_texts(db))[0] == PRICE_ANSWER
     db.expire_all()
-    sent = await db.scalar(select(Message).where(Message.text == PRICE_ANSWER))
+    sent = await db.scalar(select(Message).where(Message.text.endswith(PRICE_ANSWER)))
     assert sent.extra["blocked_answers"] == ['סירוק עולה 123 ש"ח ויהיה מוכן מחר.']
     assert {c["code"] for c in sent.extra["checks"][0]} == {"date_time", "promise"}
 
@@ -187,7 +199,7 @@ async def test_a_model_failure_hands_off(db, llm, fake, customer):
     await send(customer, "שלום")
     await run(llm)
 
-    assert (await bot_texts(db))[1] == await template(db, TemplateKey.LLM_FAILURE)
+    assert (await bot_texts(db))[0] == await template(db, TemplateKey.LLM_FAILURE)
     (inquiry,) = await inquiries(db)
     assert inquiry.handoff_reason == HandoffReason.LLM_FAILED
     assert inquiry.priority == InquiryPriority.URGENT
@@ -197,7 +209,7 @@ async def test_a_model_failure_hands_off(db, llm, fake, customer):
 async def test_without_an_api_key_every_message_is_handed_off(db, customer):
     await send(customer, "שלום")
     await run(LLMService(UnconfiguredProvider(), get_sessionmaker()))
-    assert (await bot_texts(db))[1] == await template(db, TemplateKey.LLM_FAILURE)
+    assert (await bot_texts(db))[0] == await template(db, TemplateKey.LLM_FAILURE)
 
 
 async def test_a_complaint_is_handed_off_urgently(db, llm, fake, customer):
@@ -205,7 +217,7 @@ async def test_a_complaint_is_handed_off_urgently(db, llm, fake, customer):
     await send(customer, "הפאה הגיעה הרוסה")
     await run(llm)
 
-    assert (await bot_texts(db))[1] == await template(db, TemplateKey.ESCALATION_URGENT)
+    assert (await bot_texts(db))[0] == await template(db, TemplateKey.ESCALATION_URGENT)
     (inquiry,) = await inquiries(db)
     assert (inquiry.type, inquiry.priority) == (InquiryType.COMPLAINT, InquiryPriority.URGENT)
     assert (await conversation_of(db)).human_handling
@@ -229,7 +241,11 @@ async def test_the_greeting_is_sent_once(db, llm, fake, customer):
     await send(customer, "היי שוב")
     await run(llm)
     greeting = await template(db, TemplateKey.GREETING)
-    assert await bot_texts(db) == [greeting, "שלום, במה אפשר לעזור?", "שלום, במה אפשר לעזור?"]
+    texts = await sent_texts(db)
+    assert texts == [f"{greeting}\n\nשלום, במה אפשר לעזור?", "שלום, במה אפשר לעזור?"]
+    first, second = [call for call in fake.calls if call.schema == "Answer"]
+    assert "first reply in the conversation: yes" in first.system
+    assert "first reply in the conversation: no" in second.system
 
 
 async def test_messages_wait_for_the_debounce_and_are_merged(db, llm, fake, customer, monkeypatch):
@@ -315,7 +331,7 @@ async def test_a_new_customer_message_while_the_bot_thinks_restarts(
 
     assert fake.count(Analysis) == 2
     assert "כמה עולה סירוק?\nוכמה עולה משלוח?" in fake.calls[-1].user
-    assert len(await bot_texts(db)) == 2
+    assert len(await bot_texts(db)) == 1
     assert {m.processing_status for m in await inbound(db)} == {ProcessingStatus.DONE}
 
 
@@ -333,7 +349,7 @@ async def test_restarts_are_limited(db, llm, fake, customer, prices):
 
     restarts = get_settings().pipeline.max_restarts
     assert fake.count(Analysis) == restarts + 1
-    assert len(await bot_texts(db)) == 2
+    assert len(await bot_texts(db)) == 1
     assert [m.processing_status for m in await inbound(db)][-1] == ProcessingStatus.PENDING
 
 

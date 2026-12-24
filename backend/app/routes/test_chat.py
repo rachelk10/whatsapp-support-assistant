@@ -39,6 +39,8 @@ class CustomerIn(BaseModel):
 class CustomerOut(BaseModel):
     id: int
     name: str | None
+    # The approved name, given by the customer herself.
+    display_name: str | None = None
 
 
 class TextIn(BaseModel):
@@ -59,11 +61,20 @@ class MessageOut(BaseModel):
 
 
 class InquiryOut(BaseModel):
+    """The inquiry as the secretary will see it."""
+
     id: int
     type: str
     status: str
     priority: str
     handoff_reason: str | None
+    summary: str | None
+    details: dict[str, Any]
+    missing_fields: list[str]
+    is_complete: bool
+    partial_reason: str | None
+    updated_after_creation: bool
+    contact_for: str | None
     created_at: datetime
 
 
@@ -86,7 +97,9 @@ class ChatOut(BaseModel):
 
 
 def _customer_out(customer: Customer) -> CustomerOut:
-    return CustomerOut(id=customer.id, name=customer.profile_name)
+    return CustomerOut(
+        id=customer.id, name=customer.profile_name, display_name=customer.display_name
+    )
 
 
 async def _customer(db: AsyncSession, customer_id: int) -> Customer:
@@ -179,6 +192,13 @@ async def get_chat(
                 status=i.status,
                 priority=i.priority,
                 handoff_reason=i.handoff_reason,
+                summary=i.summary,
+                details=i.details,
+                missing_fields=i.missing_fields,
+                is_complete=i.is_complete,
+                partial_reason=i.partial_reason,
+                updated_after_creation=i.updated_after_creation,
+                contact_for=i.contact_for,
                 created_at=i.created_at,
             )
             for i in inquiries

@@ -21,3 +21,22 @@ escalation = "העברתי את הפנייה למזכירה, והיא תחזור
 
 # An urgent handoff: a complaint, a refund, or a request for a representative.
 escalation_urgent = "אני מצטער שנתקלת בזה. העברתי את הפנייה לטיפול ישיר של המזכירה, והיא תחזור אלייך בהקדם."
+
+# An inquiry was created from the collected details. {summary} is built from the recorded
+# fields, one per line.
+summary_created = "רשמתי את הפרטים:\n{summary}\nאם משהו לא מדויק, אפשר לתקן אותי. המזכירה תחזור אלייך."
+
+# An inquiry that was already created was updated, by a correction or a return to the topic.
+inquiry_updated = "עדכנתי את הפרטים:\n{summary}\nהמזכירה תראה את העדכון."
+
+# An open inquiry of the same type already exists.
+confirm_same_request = "יש כבר בקשה דומה שרשמתי עבורך. האם מדובר באותה בקשה?"
+
+# The customer asks for another item of the same kind in the middle of an inquiry.
+confirm_separate_request = "רק לוודא: זו בקשה נוספת, בנפרד ממה שכבר רשמתי?"
+
+# The customer cancelled her request.
+cancel_confirmation = "בסדר, ביטלתי את הבקשה. אם תרצי, אפשר לפתוח אותה שוב בכל זמן."
+
+# Asking for a detail when the model gave no usable wording. {field} is its Hebrew name.
+ask_detail = "כדי שהמזכירה תוכל לטפל בבקשה, אשמח לדעת: {field}"

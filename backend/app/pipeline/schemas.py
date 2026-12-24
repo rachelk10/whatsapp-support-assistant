@@ -40,7 +40,80 @@ class Sentiment(StrEnum):
     ANGRY = "angry"
 
 
+class Confirmation(StrEnum):
+    YES = "yes"
+    NO = "no"
+
+
+# Normalized field values (Appendix A of the specification). A value that is not on a list
+# is "other", and the customer's own words are kept in the matching text field.
+class Color(StrEnum):
+    BLACK = "black"
+    DARK_BROWN = "dark_brown"
+    BROWN = "brown"
+    LIGHT_BROWN = "light_brown"
+    BLONDE = "blonde"
+    RED = "red"
+    GRAY = "gray"
+    HIGHLIGHTS = "highlights"
+    CUSTOM = "custom"
+    PER_IMAGE = "per_image"
+    UNKNOWN = "unknown"
+
+
+class Length(StrEnum):
+    SHORT = "short"
+    CHIN = "chin"
+    SHOULDER = "shoulder"
+    MID_BACK = "mid_back"
+    LONG = "long"
+    CUSTOM = "custom"
+
+
+class HairType(StrEnum):
+    NATURAL = "natural"
+    SYNTHETIC = "synthetic"
+    MIXED = "mixed"
+    UNKNOWN = "unknown"
+    CONSULT = "consult"
+
+
+class UpgradeType(StrEnum):
+    RECOLOR = "recolor"
+    CUT = "cut"
+    RESTYLE = "restyle"
+    REPAIR = "repair"
+    WASH = "wash"
+    OTHER = "other"
+
+
+class StylingService(StrEnum):
+    WASH_AND_STYLE = "wash_and_style"
+    STYLE_ONLY = "style_only"
+    EVENT_STYLING = "event_styling"
+    OTHER = "other"
+
+
 # No defaults: the provider's strict structured output requires every field.
+class Extracted(BaseModel):
+    """Details given in the latest customer messages. null when not given."""
+
+    color: Color | None
+    color_raw: str | None
+    length: Length | None
+    length_cm: int | None
+    hair_type: HairType | None
+    model_or_image: str | None
+    preferences: str | None
+    upgrade_type: UpgradeType | None
+    wig_details: str | None
+    request_description: str | None
+    preferred_time: str | None
+    styling_service: StylingService | None
+    requested_time: str | None
+    additional_details: str | None
+
+
 class Analysis(BaseModel):
     intent: Intent
     secondary_intents: list[Intent]
@@ -50,6 +123,15 @@ class Analysis(BaseModel):
     sentiment: Sentiment
     sensitive_content: bool
     language: Language
+    extracted: Extracted
+    # The writer's own name, never the name of the person she writes for.
+    customer_name: str | None
+    # Who the request is for, when she writes for someone else (a gift, a relative).
+    contact_for: str | None
+    # She asks for another, separate item of the same kind (for example a second wig).
+    separate_request: bool
+    # Her answer when the bot's last message was a yes or no question.
+    confirmation: Confirmation | None
 
 
 class Answer(BaseModel):

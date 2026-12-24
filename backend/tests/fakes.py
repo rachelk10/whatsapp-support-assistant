@@ -7,7 +7,15 @@ from typing import Any
 from pydantic import BaseModel
 
 from app.llm.provider import Completion
-from app.pipeline.schemas import Analysis, Answer, Intent, Language, Sentiment, Urgency
+from app.pipeline.schemas import (
+    Analysis,
+    Answer,
+    Extracted,
+    Intent,
+    Language,
+    Sentiment,
+    Urgency,
+)
 
 
 @dataclass
@@ -48,7 +56,12 @@ class FakeProvider:
         return sum(1 for call in self.calls if call.schema == schema.__name__)
 
 
-def analysis(intent: Intent, **changes: Any) -> Analysis:
+def extracted(**fields: Any) -> Extracted:
+    return Extracted(**({name: None for name in Extracted.model_fields} | fields))
+
+
+def analysis(intent: Intent, fields: dict[str, Any] | None = None, **changes: Any) -> Analysis:
+    """An analysis result. fields: the extracted details."""
     values: dict[str, Any] = {
         "intent": intent,
         "secondary_intents": [],
@@ -58,6 +71,11 @@ def analysis(intent: Intent, **changes: Any) -> Analysis:
         "sentiment": Sentiment.NEUTRAL,
         "sensitive_content": False,
         "language": Language.HEBREW,
+        "extracted": extracted(**(fields or {})),
+        "customer_name": None,
+        "contact_for": None,
+        "separate_request": False,
+        "confirmation": None,
     }
     return Analysis(**(values | changes))
 

@@ -14,6 +14,7 @@ from app.health import record_heartbeat
 from app.llm.service import LLMService, get_provider
 from app.logging import setup_logging
 from app.outbox import send_next
+from app.pipeline.inquiries import create_idle_partials
 from app.pipeline.processor import process_next, reset_stuck
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,10 @@ async def _scan_timers() -> None:
         logger.warning(
             "messages stuck in processing returned to pending", extra={"fields": {"count": reset}}
         )
+    async with get_sessionmaker()() as db:
+        partial = await create_idle_partials(db)
+    if partial:
+        logger.info("partial inquiries saved after idle time", extra={"fields": {"count": partial}})
 
 
 async def _send_one() -> bool:

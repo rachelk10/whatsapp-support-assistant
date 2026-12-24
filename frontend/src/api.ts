@@ -17,6 +17,7 @@ export interface MfaSetup {
 export interface TestCustomer {
   id: number;
   name: string | null;
+  display_name: string | null;
 }
 
 export interface ChatMessage {
@@ -36,6 +37,13 @@ export interface ChatInquiry {
   status: string;
   priority: "normal" | "urgent";
   handoff_reason: string | null;
+  summary: string | null;
+  details: Record<string, unknown>;
+  missing_fields: string[];
+  is_complete: boolean;
+  partial_reason: string | null;
+  updated_after_creation: boolean;
+  contact_for: string | null;
   created_at: string;
 }
 
@@ -46,6 +54,10 @@ export interface Chat {
     status: "active" | "closed";
     human_handling: boolean;
     awaiting_human: boolean;
+    current_flow: string | null;
+    step: string | null;
+    collected_data: Record<string, unknown>;
+    missing_fields: string[];
   } | null;
   messages: ChatMessage[];
   inquiries: ChatInquiry[];

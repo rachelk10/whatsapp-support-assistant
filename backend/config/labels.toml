@@ -1,0 +1,78 @@
+# Hebrew names of the inquiry types, the collected details and their values.
+# Used in the summary the customer receives and in the summary the secretary reads.
+# Customer-facing text: change the wording here, not in code.
+
+[flows]
+purchase = "רכישת פאה"
+upgrade = "חידוש או צביעה"
+styling = "סירוק"
+
+[fields]
+name = "שם"
+contact_for = "עבור"
+color = "צבע"
+color_raw = "תיאור הצבע"
+length = "אורך"
+length_cm = "אורך בס\"מ"
+hair_type = "סוג שיער"
+model_or_image = "דגם"
+preferences = "העדפות"
+upgrade_type = "סוג השירות"
+wig_details = "פרטי הפאה"
+request_description = "תיאור הבקשה"
+preferred_time = "זמן מועדף"
+styling_service = "סוג הסירוק"
+requested_time = "מועד מבוקש"
+additional_details = "פרטים נוספים"
+open_questions = "שאלות שהועברו למזכירה"
+
+[values.color]
+black = "שחור"
+dark_brown = "חום כהה"
+brown = "חום"
+light_brown = "חום בהיר"
+blonde = "בלונד"
+red = "אדמוני"
+gray = "אפור"
+highlights = "גוונים"
+custom = "צבע מיוחד"
+per_image = "לפי תמונה"
+unknown = "עוד לא ידוע"
+
+[values.length]
+short = "קצר"
+chin = "עד הסנטר"
+shoulder = "עד הכתפיים"
+mid_back = "עד אמצע הגב"
+long = "ארוך"
+custom = "אורך מיוחד"
+
+[values.hair_type]
+natural = "שיער טבעי"
+synthetic = "שיער סינתטי"
+mixed = "שיער מעורב"
+unknown = "עוד לא ידוע"
+consult = "מבקשת ייעוץ"
+
+[values.upgrade_type]
+recolor = "צביעה"
+cut = "תספורת"
+restyle = "עיצוב מחדש"
+repair = "תיקון"
+wash = "חפיפה"
+other = "אחר"
+
+[values.styling_service]
+wash_and_style = "חפיפה וסירוק"
+style_only = "סירוק בלבד"
+event_styling = "סירוק לאירוע"
+other = "אחר"
+
+[values.open_questions]
+price_question = "שאלה על מחיר"
+general_question = "שאלה כללית"
+
+# Words in the summary the secretary reads.
+[summary]
+recorded = "נרשם"
+missing = "חסר"

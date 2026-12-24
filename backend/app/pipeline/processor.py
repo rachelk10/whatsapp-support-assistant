@@ -11,6 +11,7 @@
    written in one transaction.
 """
 
+import copy
 import logging
 import uuid
 from dataclasses import dataclass, field
@@ -42,14 +43,38 @@ from app.models.enums import (
 )
 from app.pipeline.decide import (
     NEEDS_KNOWLEDGE,
+    InquiryPlan,
     Outcome,
     OutgoingText,
-    handoff_for,
     inquiry_type_for,
     template_outcome,
 )
+from app.pipeline.inquiries import (
+    cancel_inquiry,
+    customer_summary,
+    labels,
+    load_facts,
+    state_of,
+    store_state,
+    write_collection_inquiry,
+)
 from app.pipeline.schemas import Analysis, Answer, Intent, Language
-from app.prompts import load_prompt
+from app.pipeline.workflow import (
+    FIELD_HINTS,
+    FLOW_DESCRIPTIONS,
+    STEP_CONFIRM_SAME,
+    STEP_CONFIRM_SEPARATE,
+    STEP_RECORDED,
+    Action,
+    Decision,
+    Facts,
+    FlowState,
+    InquiryWrite,
+    decide,
+    leave,
+    record_question,
+)
+from app.prompts import Prompt, load_prompt
 from app.templates import TemplateKey, render
 
 logger = logging.getLogger(__name__)
@@ -89,6 +114,10 @@ class Context:
     current: list[str]
     customer_texts: list[str]
     knowledge: list[KnowledgeDocument]
+    state: FlowState
+    facts: Facts
+    # The bot has not written in this conversation yet: the greeting opens its reply.
+    first_reply: bool = False
 
 
 async def process_next(llm: LLMService) -> bool:
@@ -252,6 +281,7 @@ async def load_context(db: AsyncSession, claim: Claim) -> Context:
         for message in messages
         if message.id not in claimed
     ][-get_settings().llm.history_messages :]
+    state = state_of(conversation)
     return Context(
         conversation_id=conversation.id,
         customer_phone=customer.phone_e164,
@@ -259,6 +289,9 @@ async def load_context(db: AsyncSession, claim: Claim) -> Context:
         current=[_message_text(m) for m in messages if m.id in claimed],
         customer_texts=[m.text or "" for m in messages if m.sender_role == SenderRole.CUSTOMER],
         knowledge=await load_knowledge(db),
+        state=state,
+        facts=await load_facts(db, conversation, customer, state),
+        first_reply=not any(m.sender_role == SenderRole.BOT for m in messages),
     )
 
 
@@ -283,36 +316,153 @@ async def prepare_outcome(llm: LLMService, context: Context) -> Outcome:
             conversation_id=context.conversation_id,
         )
     except LLMFailed as exc:
-        return _llm_failure(InquiryType.OTHER, exc, debug)
+        decision = Decision(Action.HANDOFF, copy.deepcopy(context.state))
+        outcome = _llm_failure(InquiryType.OTHER, exc, debug)
+        leave(decision)
+        outcome.workflow = decision
+        return outcome
     analysis = result.output
     debug["analysis"] = analysis.model_dump(mode="json")
 
-    plan = handoff_for(analysis)
-    if plan is not None:
-        debug["decision"] = "handoff"
-        urgent = plan.priority == InquiryPriority.URGENT
-        template = TemplateKey.ESCALATION_URGENT if urgent else TemplateKey.ESCALATION
-        return template_outcome(
-            template, plan.type, plan.priority, plan.reason, handoff=True, debug=debug
-        )
-    return await _answer(llm, context, analysis, debug)
+    decision = decide(context.state, analysis, context.facts, get_settings().workflow)
+    debug["workflow"] = {
+        "action": decision.action.value,
+        "step": decision.state.step,
+        "asking": decision.state.asking(),
+    }
+    outcome = await _act(llm, context, analysis, decision, debug)
+    if outcome.handoff and decision.action != Action.HANDOFF:
+        # The answer failed: the collection so far is kept for the secretary.
+        leave(decision)
+    outcome.workflow = decision
+    return outcome
 
 
-async def _answer(
-    llm: LLMService, context: Context, analysis: Analysis, debug: dict[str, Any]
+async def _act(
+    llm: LLMService,
+    context: Context,
+    analysis: Analysis,
+    decision: Decision,
+    debug: dict[str, Any],
 ) -> Outcome:
+    match decision.action:
+        case Action.HANDOFF:
+            plan = decision.handoff
+            assert plan is not None
+            debug["decision"] = "handoff"
+            urgent = plan.priority == InquiryPriority.URGENT
+            template = TemplateKey.ESCALATION_URGENT if urgent else TemplateKey.ESCALATION
+            return template_outcome(
+                template, plan.type, plan.priority, plan.reason, handoff=True, debug=debug
+            )
+        case Action.CANCEL:
+            return _fixed(TemplateKey.CANCEL_CONFIRMATION, debug)
+        case Action.CONFIRM_SAME:
+            return _fixed(TemplateKey.CONFIRM_SAME_REQUEST, debug)
+        case Action.CONFIRM_SEPARATE:
+            return _fixed(TemplateKey.CONFIRM_SEPARATE_REQUEST, debug)
+        case Action.RECORD:
+            return await _record(llm, context, analysis, decision, debug)
+        case Action.ANSWER | Action.ASK:
+            return await _answer(llm, context, analysis, decision, debug)
+
+
+def _fixed(template: TemplateKey, debug: dict[str, Any]) -> Outcome:
+    debug["decision"] = template.value
+    return Outcome(messages=[OutgoingText("", template)], debug=debug)
+
+
+async def _record(
+    llm: LLMService,
+    context: Context,
+    analysis: Analysis,
+    decision: Decision,
+    debug: dict[str, Any],
+) -> Outcome:
+    """The inquiry is created or updated: a fixed summary of what was recorded."""
+    messages: list[OutgoingText] = []
+    if analysis.intent in NEEDS_KNOWLEDGE:
+        # A question in the same message is answered first.
+        side = await _answer(llm, context, analysis, decision, debug)
+        if side.handoff:
+            return side
+        messages += side.messages
+    write = decision.writes[-1]
+    assert write.state.flow is not None
+    summary = customer_summary(
+        write.state.flow, write.state.fields, _sources(context), analysis.language.value
+    )
+    created = write.state.inquiry_id is None
+    template = TemplateKey.SUMMARY_CREATED if created else TemplateKey.INQUIRY_UPDATED
+    messages.append(OutgoingText("", template, {"summary": summary}))
+    debug["decision"] = template.value
+    return Outcome(messages=messages, debug=debug, awaiting_human=True)
+
+
+def _sources(context: Context) -> ApprovedSources:
     settings = get_settings()
-    prompt = load_prompt("answer")
-    debug["prompts"][prompt.name] = prompt.version
-    inquiry_type = inquiry_type_for(analysis.intent)
-    known_ids = {document.id for document in context.knowledge}
-    sources = ApprovedSources(
+    return ApprovedSources(
         knowledge="\n".join(
             [settings.business_name] + [f"{d.title}\n{d.content}" for d in context.knowledge]
         ),
         customer_text="\n".join(context.customer_texts),
         customer_phone=context.customer_phone,
     )
+
+
+def _note_question(decision: Decision, intent: Intent) -> None:
+    """A question the knowledge base does not answer, in the middle of a request, is recorded
+    in the request's inquiry instead of opening another one."""
+    decision.state = record_question(decision.state, intent)
+    questions = decision.state.open_questions
+    linked = [w for w in decision.writes if w.link]
+    for write in linked:
+        write.state.open_questions = list(questions)
+    if not linked and decision.state.inquiry_id is not None:
+        complete = decision.state.step == STEP_RECORDED
+        state = copy.deepcopy(decision.state)
+        decision.writes.append(InquiryWrite(state, complete=complete, link=True))
+
+
+def _ask_detail(names: list[str]) -> OutgoingText:
+    fields = labels()["fields"]
+    words = [fields.get(name, name) for name in names]
+    joined = " ו".join(words) if len(words) == 2 else ", ".join(words)
+    return OutgoingText("", TemplateKey.ASK_DETAIL, {"field": joined})
+
+
+def _answer_prompt(decision: Decision) -> tuple[Prompt, str]:
+    """The answer prompt, with the collection section when a detail is asked."""
+    prompt = load_prompt("answer")
+    state = decision.state
+    if decision.action != Action.ASK:
+        return prompt, ""
+    assert state.flow is not None and state.asking()
+    part = load_prompt("answer_collection")
+    fields = "; ".join(f"{name} ({FIELD_HINTS[name]})" for name in state.asking())
+    section = part.render(flow=FLOW_DESCRIPTIONS[state.flow], field=fields)
+    combined = Prompt(f"{prompt.name}+{part.name}", prompt.text, f"{prompt.version}+{part.version}")
+    return combined, section
+
+
+async def _answer(
+    llm: LLMService,
+    context: Context,
+    analysis: Analysis,
+    decision: Decision,
+    debug: dict[str, Any],
+) -> Outcome:
+    """A free-form answer from the knowledge base, or, when collecting, the next question."""
+    settings = get_settings()
+    prompt, collection = _answer_prompt(decision)
+    ask = decision.state.asking() if decision.action == Action.ASK else None
+    in_flow = decision.state.flow is not None
+    debug["prompts"][prompt.name] = prompt.version
+    inquiry_type = inquiry_type_for(analysis.intent)
+    known_ids = {document.id for document in context.knowledge}
+    sources = _sources(context)
+    is_price = analysis.intent == Intent.PRICE_QUESTION
+    no_answer = TemplateKey.PRICE_RESPONSE if is_price else TemplateKey.NO_INFORMATION
     checks: list[list[dict[str, str]]] = []
     blocked: list[str] = []
     correction = ""
@@ -322,6 +472,8 @@ async def _answer(
             knowledge=_knowledge_block(context.knowledge),
             intent=analysis.intent.value,
             language=LANGUAGE_NAMES.get(analysis.language, "Hebrew"),
+            collection=collection,
+            first_reply="yes" if context.first_reply else "no",
             correction=correction,
         )
         try:
@@ -338,30 +490,61 @@ async def _answer(
         answer = result.output
         used = [i for i in answer.knowledge_ids if i in known_ids]
         debug["answer"] = {"found_in_knowledge": answer.found_in_knowledge, "knowledge_ids": used}
+        # A question the knowledge base does not answer. Without a record id, an answer to a
+        # question is not trusted either.
+        unanswered = analysis.intent in NEEDS_KNOWLEDGE and (
+            not answer.found_in_knowledge or not used
+        )
+        # The model's own wording of "I have no information about this" is used, except for
+        # a price, whose wording is fixed. Without it, or when it fails the checks twice,
+        # the fixed message is sent: not knowing is not a reason to hand off.
+        own_no_answer = unanswered and not is_price and not answer.found_in_knowledge
+        text = answer.text.strip()
+        prefix: list[OutgoingText] = []
 
-        if (
-            not answer.found_in_knowledge
-            or not answer.text.strip()
-            or (analysis.intent in NEEDS_KNOWLEDGE and not used)
-        ):
-            is_price = analysis.intent == Intent.PRICE_QUESTION
-            template = TemplateKey.PRICE_RESPONSE if is_price else TemplateKey.NO_INFORMATION
-            debug["decision"] = template.value
-            return template_outcome(
-                template, inquiry_type, InquiryPriority.NORMAL, None, handoff=False, debug=debug
-            )
+        if ask is None and (unanswered or not answer.found_in_knowledge or not text):
+            if not own_no_answer or not text:
+                return _no_answer(decision, analysis, no_answer, inquiry_type, in_flow, debug)
+        if ask is not None:
+            if unanswered:
+                _note_question(decision, analysis.intent)
+                if not own_no_answer:
+                    prefix = [OutgoingText("", no_answer)]
+            if not text or (unanswered and answer.found_in_knowledge):
+                # No usable wording of the question: the fixed ones.
+                debug["decision"] = "ask_detail"
+                prefix = [OutgoingText("", no_answer)] if unanswered else []
+                return Outcome(messages=[*prefix, _ask_detail(ask)], debug=debug)
 
-        violations = check_answer(answer.text, sources, analysis.language.value)
+        violations = check_answer(text, sources, analysis.language.value)
         checks.append([{"code": v.code.value, "value": v.value} for v in violations])
         debug["checks"] = checks
         if not violations:
-            debug["decision"] = "answered"
-            return Outcome(messages=[OutgoingText(answer.text)], debug=debug)
+            if ask is not None:
+                debug["decision"] = "asked"
+            elif own_no_answer:
+                debug["decision"] = "no_information_worded"
+                if in_flow:
+                    _note_question(decision, analysis.intent)
+                    return Outcome(messages=[OutgoingText(text)], debug=debug)
+                return Outcome(
+                    messages=[OutgoingText(text)],
+                    inquiry=InquiryPlan(inquiry_type, InquiryPriority.NORMAL, None),
+                    debug=debug,
+                )
+            else:
+                debug["decision"] = "answered"
+            return Outcome(messages=[*prefix, OutgoingText(text)], debug=debug)
         await llm.mark_blocked(result.log_id, [v.code.value for v in violations])
-        blocked.append(answer.text)
+        blocked.append(text)
         debug["blocked_answers"] = blocked
         correction = _correction(violations)
 
+    if own_no_answer:
+        if ask is None:
+            return _no_answer(decision, analysis, no_answer, inquiry_type, in_flow, debug)
+        debug["decision"] = "ask_detail"
+        return Outcome(messages=[OutgoingText("", no_answer), _ask_detail(ask)], debug=debug)
     debug["decision"] = "validation_failed"
     return template_outcome(
         TemplateKey.ESCALATION,
@@ -370,6 +553,24 @@ async def _answer(
         HandoffReason.VALIDATION_FAILED,
         handoff=True,
         debug=debug,
+    )
+
+
+def _no_answer(
+    decision: Decision,
+    analysis: Analysis,
+    template: TemplateKey,
+    inquiry_type: InquiryType,
+    in_flow: bool,
+    debug: dict[str, Any],
+) -> Outcome:
+    """The fixed message for a question the knowledge base does not answer."""
+    debug["decision"] = template.value
+    if in_flow:
+        _note_question(decision, analysis.intent)
+        return Outcome(messages=[OutgoingText("", template)], debug=debug)
+    return template_outcome(
+        template, inquiry_type, InquiryPriority.NORMAL, None, handoff=False, debug=debug
     )
 
 
@@ -413,9 +614,35 @@ def _conversation_block(context: Context) -> str:
     history = "\n".join(f"{ROLE_NAMES[role]}: {_escape(text)}" for role, text in context.history)
     current = "\n".join(_escape(text) for text in context.current)
     return (
+        f"<collection_state>\n{_state_block(context.state)}\n</collection_state>\n\n"
         f"<conversation_history>\n{history}\n</conversation_history>\n\n"
         f"<customer_messages>\n{current}\n</customer_messages>"
     )
+
+
+def _state_block(state: FlowState) -> str:
+    """The collection state for the model. Field values are the customer's words: data."""
+    if state.flow is None:
+        return "No request is being collected."
+    lines = [f"request: {FLOW_DESCRIPTIONS[state.flow]} ({state.flow.value})"]
+    if state.fields:
+        recorded = "; ".join(f"{k}={_escape(str(v))}" for k, v in state.fields.items())
+        lines.append(f"recorded: {recorded}")
+    if state.step == STEP_CONFIRM_SAME:
+        lines.append(
+            "the bot asked whether this is the same request as one recorded earlier, "
+            "and waits for yes or no"
+        )
+    elif state.step == STEP_CONFIRM_SEPARATE:
+        lines.append(
+            "the bot asked whether this is another request, separate from the one it "
+            "recorded, and waits for yes or no"
+        )
+    elif state.step == STEP_RECORDED:
+        lines.append("the request was recorded for the secretary; she may still correct details")
+    elif state.asking():
+        lines.append(f"the bot's last message asked about: {', '.join(state.asking())}")
+    return "\n".join(lines)
 
 
 def _knowledge_block(documents: list[KnowledgeDocument]) -> str:
@@ -450,12 +677,12 @@ async def write_outcome(
     elif conversation.human_handling:
         cancel_reason = "secretary_took_over"
     if cancel_reason is not None:
-        for out in outcome.messages:
+        if outcome.messages:
             db.add(
                 await _bot_message(
                     db,
                     conversation,
-                    out,
+                    outcome.messages,
                     outcome.debug,
                     DeliveryStatus.CANCELLED,
                     {"cancel_reason": cancel_reason},
@@ -486,13 +713,18 @@ async def write_outcome(
         claim.message_ids += [message.id for message in newer]
         return True
 
-    if not await _bot_has_written(db, conversation.id):
-        greeting = OutgoingText("", TemplateKey.GREETING)
-        db.add(await _bot_message(db, conversation, greeting, {}, DeliveryStatus.QUEUED))
-    for out in outcome.messages:
-        db.add(await _bot_message(db, conversation, out, outcome.debug, DeliveryStatus.QUEUED))
+    decision = outcome.workflow
+    if decision is not None:
+        await _apply_workflow(db, conversation, decision)
+    messages = list(outcome.messages)
+    if messages and not await _bot_has_written(db, conversation.id):
+        messages.insert(0, OutgoingText("", TemplateKey.GREETING))
+    if messages:
+        db.add(await _bot_message(db, conversation, messages, outcome.debug, DeliveryStatus.QUEUED))
     if outcome.inquiry is not None:
         await _create_inquiry(db, conversation, claim, outcome)
+        conversation.awaiting_human = True
+    if outcome.awaiting_human:
         conversation.awaiting_human = True
     if outcome.handoff:
         conversation.human_handling = True
@@ -502,18 +734,41 @@ async def write_outcome(
     return False
 
 
+async def _apply_workflow(db: AsyncSession, conversation: Conversation, decision: Decision) -> None:
+    """The collection inquiries and the new state, in the round's transaction."""
+    state = decision.state
+    for write in decision.writes:
+        inquiry = await write_collection_inquiry(db, conversation, write)
+        if write.link:
+            state.inquiry_id = inquiry.id
+    if decision.cancel_inquiry_id is not None:
+        await cancel_inquiry(db, decision.cancel_inquiry_id)
+    store_state(conversation, state)
+    if decision.customer_name:
+        customer = await db.get(Customer, conversation.customer_id)
+        assert customer is not None
+        customer.display_name = decision.customer_name
+
+
 async def _bot_message(
     db: AsyncSession,
     conversation: Conversation,
-    out: OutgoingText,
+    parts: list[OutgoingText],
     debug: dict[str, Any],
     status: DeliveryStatus,
     extra: dict[str, Any] | None = None,
 ) -> Message:
-    text = out.text if out.template is None else await render(db, out.template)
+    """The parts of one reply (the greeting, a fixed message, the model's text) go to the
+    customer as one message."""
+    texts = [
+        out.text if out.template is None else await render(db, out.template, out.values)
+        for out in parts
+    ]
+    text = "\n\n".join(t.strip() for t in texts if t.strip())
     metadata = {**debug, **(extra or {})}
-    if out.template is not None:
-        metadata["template"] = out.template.value
+    templates = [out.template.value for out in parts if out.template is not None]
+    if templates:
+        metadata["templates"] = templates
     return Message(
         conversation_id=conversation.id,
         direction=MessageDirection.OUTBOUND,

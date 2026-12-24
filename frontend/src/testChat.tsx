@@ -146,6 +146,14 @@ export function TestChat() {
                 <dd>{conversation.human_handling ? "כן" : "לא"}</dd>
                 <dt>ממתינה למזכירה</dt>
                 <dd>{conversation.awaiting_human ? "כן" : "לא"}</dd>
+                <dt>שם מאושר</dt>
+                <dd>{chat?.customer.display_name ?? "אין"}</dd>
+                <dt>בקשה בתהליך</dt>
+                <dd>{conversation.current_flow ?? "אין"}</dd>
+                <dt>שלב</dt>
+                <dd>{conversation.step ?? "אין"}</dd>
+                <dt>פרטים חסרים</dt>
+                <dd>{conversation.missing_fields.join(", ") || "אין"}</dd>
               </dl>
             ) : (
               <p>אין שיחה</p>
@@ -169,14 +177,25 @@ export function TestChat() {
               </button>
             </div>
 
+            {conversation && Object.keys(conversation.collected_data).length > 0 && (
+              <details>
+                <summary>מה נאסף בשיחה</summary>
+                {/* Codes, not translated: this view is for checking the bot. */}
+                <pre dir="ltr">{JSON.stringify(conversation.collected_data, null, 2)}</pre>
+              </details>
+            )}
+
             <h2>פניות שנוצרו</h2>
             {chat?.inquiries.length ? (
               <ul className="inquiries">
                 {chat.inquiries.map((inquiry) => (
                   <li key={inquiry.id} className={inquiry.priority}>
-                    #{inquiry.id} {inquiry.type}
+                    #{inquiry.id} {inquiry.type} · {inquiry.status}
                     {inquiry.priority === "urgent" && " · דחופה"}
                     {inquiry.handoff_reason && ` · ${inquiry.handoff_reason}`}
+                    {!inquiry.is_complete && ` · חלקית (${inquiry.partial_reason ?? ""})`}
+                    {inquiry.updated_after_creation && " · עודכנה אחרי שנוצרה"}
+                    {inquiry.summary && <pre className="inquiry-summary">{inquiry.summary}</pre>}
                   </li>
                 ))}
               </ul>

@@ -52,6 +52,22 @@ rate_limit_per_day = 150
 # A customer message after this long without messages opens a new conversation.
 inactive_days = 7
 
+[workflow]
+# Collection with no customer message for this long becomes a partial inquiry.
+idle_partial_hours = 4
+# An open inquiry of the same type created this recently: the bot asks whether it is the
+# same request.
+same_request_days = 14
+# How many times a detail is asked before it is recorded as missing. The name is asked once.
+max_asks_per_field = 2
+# Details asked together in one question (1 or 2; the build document allows at most two
+# related ones). The name is always asked alone.
+fields_per_question = 2
+# Consecutive unclear messages before the conversation is handed to the secretary.
+max_unclear = 3
+# Longest free-text detail repeated to the customer in the summary of an inquiry.
+summary_value_characters = 80
+
 [outbox]
 backoff_seconds = [5, 30, 120, 600]
 
