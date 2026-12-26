@@ -112,6 +112,10 @@ class Extracted(BaseModel):
     styling_service: StylingService | None
     requested_time: str | None
     additional_details: str | None
+    # A complaint or a refund request.
+    issue_description: str | None
+    issue_time: str | None
+    order_reference: str | None
 
 
 class Analysis(BaseModel):

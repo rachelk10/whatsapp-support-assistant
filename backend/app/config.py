@@ -70,12 +70,43 @@ class WorkflowSettings(BaseModel):
     # Related details asked in one question. The name is always asked alone.
     fields_per_question: int = Field(ge=1, le=2)
     max_unclear: int = Field(gt=0)
+    # Times she may press for a price the knowledge base does not have before a handoff.
+    price_presses: int = Field(gt=0)
     summary_value_characters: int = Field(gt=0)
 
 
 class OutboxSettings(BaseModel):
     # Seconds to wait before each further attempt. Its length is the number of retries.
     backoff_seconds: list[float] = Field(min_length=1)
+
+
+class AlertSettings(BaseModel):
+    # Defaults. A row in bot_settings with the same key (set on the settings screen) wins.
+    # Urgent inquiries and the daily summary.
+    alert_email: str = ""
+    # Failures: messages that could not be processed or sent, the model not responding.
+    admin_email: str = ""
+    # Israel time, "HH:MM".
+    daily_summary_time: str = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    # The same failure is emailed at most once in this period.
+    failure_alert_minutes: int = Field(gt=0)
+    # Seconds to wait before each further attempt. Its length is the number of retries.
+    backoff_seconds: list[float] = Field(min_length=1)
+    # Template file of the emails.
+    emails_file: Path = Path(__file__).resolve().parent.parent / "config" / "emails.toml"
+
+
+class SMTPSettings(BaseModel):
+    """Environment variables only (SMTP__HOST and so on). No host: email is off."""
+
+    host: str | None = None
+    port: int = 587
+    # none (a local test server such as Mailpit), starttls, or ssl.
+    security: Literal["none", "starttls", "ssl"] = "starttls"
+    username: str | None = None
+    password: SecretStr | None = None
+    from_address: str = "bot@localhost"
+    timeout_seconds: float = 20
 
 
 class AnswerCheckSettings(BaseModel):
@@ -95,6 +126,9 @@ class Settings(BaseSettings):
     encryption_key: SecretStr
     cookie_secure: bool = True
     openai_api_key: SecretStr | None = None
+    smtp: SMTPSettings = SMTPSettings()
+    # The address of the secretary interface, for links in emails.
+    public_url: str = "http://localhost:8080"
 
     # config/app.toml.
     business_name: str
@@ -105,6 +139,7 @@ class Settings(BaseSettings):
     pipeline: PipelineSettings
     workflow: WorkflowSettings
     outbox: OutboxSettings
+    alerts: AlertSettings
     answer_checks: AnswerCheckSettings
     # Default wording of the customer-facing templates. A row in message_templates overrides it.
     templates_file: Path = Path(__file__).resolve().parent.parent / "config" / "templates.toml"

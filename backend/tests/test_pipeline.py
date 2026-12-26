@@ -221,7 +221,7 @@ async def test_a_complaint_is_handed_off_urgently(db, llm, fake, customer):
     (inquiry,) = await inquiries(db)
     assert (inquiry.type, inquiry.priority) == (InquiryType.COMPLAINT, InquiryPriority.URGENT)
     assert (await conversation_of(db)).human_handling
-    assert fake.count(Answer) == 0
+    assert fake.count(Answer) == 1  # the wording of the handoff message
 
 
 async def test_another_language_is_handed_off(db, llm, fake, customer):

@@ -12,6 +12,16 @@ x-backend: &backend
     AUTH__SKIP_MFA: ${AUTH__SKIP_MFA:-false}
     # Without it every model call fails and the bot hands each message to the secretary.
     OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    # Email alerts. Without SMTP__HOST no email is sent (the attempts are logged as failed).
+    SMTP__HOST: ${SMTP__HOST:-}
+    SMTP__PORT: ${SMTP__PORT:-587}
+    SMTP__SECURITY: ${SMTP__SECURITY:-starttls}
+    SMTP__USERNAME: ${SMTP__USERNAME:-}
+    SMTP__PASSWORD: ${SMTP__PASSWORD:-}
+    SMTP__FROM_ADDRESS: ${SMTP__FROM_ADDRESS:-bot@localhost}
+    ALERTS__ALERT_EMAIL: ${ALERTS__ALERT_EMAIL:-}
+    ALERTS__ADMIN_EMAIL: ${ALERTS__ADMIN_EMAIL:-}
+    PUBLIC_URL: ${PUBLIC_URL:-http://localhost:8080}
 
 services:
   db:
@@ -67,6 +77,15 @@ services:
       - "127.0.0.1:${FRONTEND_PORT:-8080}:80"
     depends_on:
       - api
+    restart: unless-stopped
+
+  # Development only: catches every email and shows it at http://localhost:8025.
+  # Nothing is sent out. Enabled by COMPOSE_PROFILES=dev in .env.
+  mailpit:
+    profiles: ["dev"]
+    image: axllent/mailpit:v1.21
+    ports:
+      - "127.0.0.1:8025:8025"
     restart: unless-stopped
 
   # docker compose run --rm tests

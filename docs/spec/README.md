@@ -31,3 +31,4 @@ Section numbers match the Hebrew original, so references such as "section 15.8" 
 - MFA: spec requires it for owner and admin; `BUILD.md` requires it for `owner` only. No load tests, WCAG audit, malware scan or penetration tests in the first version.
 - `after_hours_check` (unanswered messages) exists only in `BUILD.md`; it supersedes the `late_apology` rule in spec section 15.7.
 - The manual "secretary not available today" switch does not clear `human_handling` in `BUILD.md`.
+- After a handoff by the bot, spec section 15.1 has the bot leave the conversation at once. In `BUILD.md` the bot keeps answering until the secretary writes or presses "I'm handling it", and adds what the customer writes to the handed-off inquiry (`pending_handoff_inquiry_id`).

@@ -27,7 +27,8 @@ class Call:
 
 @dataclass
 class FakeProvider:
-    """Replies are taken in order per schema; the last one repeats.
+    """Replies are taken in order per schema; the last one repeats. An Answer that was not
+    set is empty, so the fixed template is sent.
 
     A reply may be a model instance, an exception to raise, or a coroutine function that
     runs first (to simulate something happening while the model works) and returns either.
@@ -44,6 +45,9 @@ class FakeProvider:
         self, *, model: str, system: str, user: str, schema: type[T], timeout_seconds: float
     ) -> Completion[T]:
         self.calls.append(Call(schema.__name__, system, user))
+        if schema is Answer and "Answer" not in self.replies:
+            # No wording given: the server falls back to its fixed template.
+            return Completion(Answer(found_in_knowledge=True, knowledge_ids=[], text=""), 10, 1)
         queue = self.replies[schema.__name__]
         reply = queue.pop(0) if len(queue) > 1 else queue[0]
         if callable(reply):

@@ -4,11 +4,19 @@
 # Fixed templates do not go through the answer checks, so they must not contain a price,
 # date or promise.
 
-# Sent once, before the first bot answer in a conversation.
-greeting = "שלום, כאן העוזר האוטומטי של {business_name}. השיחה נשמרת כדי שנוכל לטפל בפנייה שלך. אשמח לעזור, או לרשום את הפרטים כדי שהמזכירה תחזור אלייך."
+# Sent once, before the first bot answer in a conversation. Required (privacy, spec 23):
+# that she is talking with a bot and that the conversation is saved. The bot's answer
+# follows it, so it offers nothing of its own.
+greeting = "שלום, כאן העוזר האוטומטי של {business_name}. השיחה נשמרת כדי שנוכל לטפל בפנייה שלך."
+
+# The fixed messages below are fallbacks: the model words these moments itself, and a fixed
+# message is sent when its wording is empty or fails the answer checks twice.
 
 # A price question with no approved price in the knowledge base.
 price_response = "המחיר תלוי בפרטי הפאה והבקשה, ולכן המזכירה תחזור אליך עם הצעה מדויקת."
+
+# She pressed for a price after price_response: the same answer in other words, no number.
+price_pressure = "אין לי אפשרות לתת מחיר או טווח מחירים, כי הוא נקבע לפי הפאה והבקשה. המזכירה תחזור אלייך עם הצעה מדויקת."
 
 # A question with no answer in the knowledge base.
 no_information = "אין לי מידע מאושר בנושא הזה. העברתי את השאלה למזכירה, והיא תחזור אלייך."
@@ -21,6 +29,12 @@ escalation = "העברתי את הפנייה למזכירה, והיא תחזור
 
 # An urgent handoff: a complaint, a refund, or a request for a representative.
 escalation_urgent = "אני מצטער שנתקלת בזה. העברתי את הפנייה לטיפול ישיר של המזכירה, והיא תחזור אלייך בהקדם."
+
+# Opens a handoff message when details were recorded, for example in a complaint.
+handoff_recorded = "רשמתי את הפרטים:\n{summary}"
+
+# The customer writes in a conversation the secretary is handling. Sent once.
+handled_ack = "הפנייה שלך אצל המזכירה והיא תחזור אלייך בשעות הפעילות."
 
 # An inquiry was created from the collected details. {summary} is built from the recorded
 # fields, one per line.

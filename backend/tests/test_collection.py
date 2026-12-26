@@ -136,8 +136,9 @@ async def test_the_summary_lists_what_was_recorded(db, llm, fake, cid):
         analysis(Intent.PURCHASE, fields),
     )
     summary = (await bot_texts(db))[-1]
+    # The model gave no wording: the fixed summary.
     assert "צבע: חום כהה\nאורך: עד הכתפיים\nסוג שיער: שיער טבעי\nהעדפות: עם פוני" in summary
-    assert fake.count(Answer) == 0
+    assert fake.count(Answer) == 1
 
 
 async def test_an_invented_price_in_a_detail_is_not_repeated_to_the_customer(db, llm, fake, cid):
@@ -256,13 +257,13 @@ async def test_a_question_without_an_answer_in_the_middle_is_recorded_in_the_inq
         llm, fake, cid, "פאה שחורה", analysis(Intent.PURCHASE, {"color": "black"}), ASK_LENGTH
     )
     fake.on(Analysis, analysis(Intent.PRICE_QUESTION))
-    fake.on(Answer, answer(ASK_LENGTH, [], found=False))
+    worded = f"את המחיר המדויק תיתן לך המזכירה. {ASK_LENGTH}"
+    fake.on(Answer, answer(worded, [], found=False))
     await say(cid, "וכמה זה עולה?")
     await run(llm)
 
-    # One message: the fixed price wording, then the question.
-    price = await template(db, TemplateKey.PRICE_RESPONSE)
-    assert (await bot_texts(db))[-1] == f"{price}\n\n{ASK_LENGTH}"
+    # The model's own words: the price comes from the secretary, then the question.
+    assert (await bot_texts(db))[-1] == worded
     assert await inquiries(db) == []  # no price_question inquiry of its own
     conversation = await conversation_of(db)
     assert conversation.step == "length"

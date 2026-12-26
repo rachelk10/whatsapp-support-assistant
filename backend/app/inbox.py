@@ -107,6 +107,8 @@ async def record_secretary_message(
     db.add(message)
     conversation.human_handling = True
     conversation.awaiting_human = False
+    # She took over: the bot stops answering here.
+    conversation.pending_handoff_inquiry_id = None
     conversation.version += 1
     await db.commit()
     return message
@@ -115,8 +117,11 @@ async def record_secretary_message(
 async def set_human_handling(db: AsyncSession, conversation: Conversation, on: bool) -> None:
     """ "I'm handling it" and "return to bot"."""
     conversation.human_handling = on
+    conversation.pending_handoff_inquiry_id = None
     if not on:
         conversation.awaiting_human = False
+        # The next time the secretary takes it over, handled_ack is sent once again.
+        conversation.last_handoff_ack_at = None
     conversation.version += 1
     await db.commit()
 

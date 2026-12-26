@@ -8,7 +8,7 @@ Choose `intent`, the main intent of the latest customer messages:
 - `upgrade_or_recolor`: wants to upgrade, renew, repair or recolor an existing wig.
 - `styling`: wants a wig styled, combed or set.
 - `general_question`: asks for information: the ordering process, delivery, shipping, care, address, opening hours, parking and the like.
-- `price_question`: asks what something costs, or asks about a discount or a payment.
+- `price_question`: asks what something costs, or asks about a discount or a payment. Also when she presses for a price, a range or an estimate after the bot said it cannot give one.
 - `order_status`: asks about an existing order or an inquiry she already made.
 - `appointment_change`: wants to move an existing appointment.
 - `appointment_cancel`: wants to cancel an existing appointment.
@@ -51,8 +51,11 @@ Fill `extracted` only with details given in the latest customer messages, never 
 - `styling_service`: `wash_and_style`, `style_only`, `event_styling`, `other`.
 - `requested_time`: when she wants the styling, in her words.
 - `additional_details`: anything else about a styling request.
+- `issue_description`: in a complaint or a refund or warranty request, what happened or what the problem is.
+- `issue_time`: in a complaint, when it happened, in her words.
+- `order_reference`: in a complaint or a refund or warranty request, the order or purchase it is about, such as an order number or what she bought and when.
 
-Copy her words as they are in the text fields, shortly. Do not add prices, dates or details she did not write.
+In the text fields, write briefly what she means, close to her own words, as she would want it read back to her. Do not add prices, dates or details she did not write.
 
 Other fields:
 

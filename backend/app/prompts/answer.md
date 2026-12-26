@@ -41,5 +41,5 @@ The server classified the latest messages as: {{intent}}.
 
 Set `found_in_knowledge` to false. Do not answer the question, do not guess and do not add any fact. In `text`, write one or two short, warm sentences that refer to what she asked in her own words, say that you do not have exact information about it, and that you passed the question to the secretary, who will get back to her. For example: "לגבי צביעה של פאה סינתטית אין לי מידע מדויק, אז העברתי את השאלה למזכירה והיא תחזור אלייך." Vary the wording naturally.
 
-If the question is about a price, write an empty string instead: the server sends a fixed message about prices.
+If the question is about a price: say that the price depends on the wig and the request, so the secretary will get back to her with an exact quote. Never give a number, a range or an estimate. If she already asked and is pressing, say it again kindly in other words, without repeating your earlier sentence.
 {{correction}}

@@ -2,7 +2,10 @@
 
 1. Claim: a conversation whose last customer message is older than the debounce interval.
    Its pending messages move to processing, committed, so that no other round takes them.
-2. Pre-checks: blocked customer, rate limit, human handling, repeated failure.
+2. Pre-checks: blocked customer, rate limit, human handling, repeated failure. In a
+   conversation the secretary took over, one handled_ack message is sent and nothing else.
+   After a handoff by the bot and before the secretary takes over, the bot goes on
+   answering, and what the customer adds goes to the handed-off inquiry (a follow-up).
 3. Context, analysis (LLM), the server's decision, wording (LLM) and the answer checks.
    No transaction is open while the model works.
 4. Check before writing, under the conversation lock: if the secretary took over meanwhile
@@ -41,19 +44,31 @@ from app.models.enums import (
     ProcessingStatus,
     SenderRole,
 )
+from app.notifications import Failure, queue_failure_alert, queue_urgent_alert
 from app.pipeline.decide import (
     NEEDS_KNOWLEDGE,
+    URGENT_WORDING,
+    FollowUp,
+    HandoffPlan,
     InquiryPlan,
     Outcome,
     OutgoingText,
     inquiry_type_for,
+    price_pressure_plan,
     template_outcome,
 )
 from app.pipeline.inquiries import (
+    HANDOFF_FIELDS,
+    REOPENED_STATUSES,
     cancel_inquiry,
     customer_summary,
+    handoff_fields,
+    handoff_missing,
+    handoff_summary,
     labels,
     load_facts,
+    merge_handoff_fields,
+    recorded_lines,
     state_of,
     store_state,
     write_collection_inquiry,
@@ -71,6 +86,7 @@ from app.pipeline.workflow import (
     FlowState,
     InquiryWrite,
     decide,
+    given_details,
     leave,
     record_question,
 )
@@ -85,6 +101,19 @@ ROLE_NAMES = {
     SenderRole.BOT: "assistant",
     SenderRole.SECRETARY: "secretary",
     SenderRole.SYSTEM: "system",
+}
+# Model failures the administrator is emailed about.
+FAILURES = {"unavailable": Failure.LLM_UNAVAILABLE, "budget": Failure.LLM_BUDGET}
+# Why the inquiry was handed off, for the wording of the handoff message.
+REASON_DESCRIPTIONS = {
+    HandoffReason.COMPLAINT: "a complaint",
+    HandoffReason.REFUND_WARRANTY: "a refund or warranty request",
+    HandoffReason.HUMAN_REQUESTED: "she asked to talk with a person",
+    HandoffReason.ORDER_STATUS: "a question about an existing order",
+    HandoffReason.APPOINTMENT_CHANGE: "a change or cancellation of an appointment",
+    HandoffReason.OUT_OF_SCOPE: "a request the bot does not handle",
+    HandoffReason.UNCLEAR_X3: "the bot could not understand her messages",
+    HandoffReason.PRICE_PRESSURE: "she asked for a price, which only the secretary can give",
 }
 CHECK_DESCRIPTIONS = {
     "empty": "The answer was empty.",
@@ -106,10 +135,20 @@ class Claim:
     message_ids: list[int] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class PendingHandoff:
+    """The inquiry the bot handed to the secretary, before she took the conversation over."""
+
+    inquiry_id: int
+    type: InquiryType
+
+
 @dataclass
 class Context:
     conversation_id: int
     customer_phone: str | None
+    # The approved name, for the secretary's summary.
+    customer_name: str | None
     history: list[tuple[SenderRole, str]]
     current: list[str]
     customer_texts: list[str]
@@ -118,6 +157,7 @@ class Context:
     facts: Facts
     # The bot has not written in this conversation yet: the greeting opens its reply.
     first_reply: bool = False
+    pending: PendingHandoff | None = None
 
 
 async def process_next(llm: LLMService) -> bool:
@@ -193,6 +233,16 @@ async def claim_next(db: AsyncSession) -> Claim | None:
         for message in messages:
             message.processing_status = ProcessingStatus.SKIPPED
             message.extra = {**message.extra, "skip_reason": reason}
+        if reason == "human_handling" and await _needs_handled_ack(db, conversation, messages):
+            # The bot is active: once, she is told that the secretary has her inquiry.
+            ack = OutgoingText("", TemplateKey.HANDLED_ACK)
+            db.add(
+                await _bot_message(
+                    db, conversation, [ack], {}, DeliveryStatus.QUEUED, {"handoff": True}
+                )
+            )
+            conversation.last_handoff_ack_at = now
+            conversation.version += 1
         await db.commit()
         return claim
 
@@ -202,8 +252,8 @@ async def claim_next(db: AsyncSession) -> Claim | None:
         conversation.human_handling = True
         conversation.awaiting_human = True
         conversation.version += 1
+        await queue_failure_alert(db, Failure.PROCESSING)
         await db.commit()
-        # The email alert is added in stage 4.
         logger.error(
             "messages failed repeatedly; conversation handed to the secretary",
             extra={"fields": {"conversation_id": conversation.id}},
@@ -219,13 +269,32 @@ async def claim_next(db: AsyncSession) -> Claim | None:
     return claim
 
 
+async def _needs_handled_ack(
+    db: AsyncSession, conversation: Conversation, messages: list[Message]
+) -> bool:
+    """Once per takeover ("return to bot" clears it), and not when the secretary already
+    answered after her messages."""
+    if conversation.last_handoff_ack_at is not None or not messages:
+        return False
+    answered = await db.scalar(
+        select(Message.id)
+        .where(
+            Message.conversation_id == conversation.id,
+            Message.sender_role == SenderRole.SECRETARY,
+            Message.created_at >= max(m.created_at for m in messages),
+        )
+        .limit(1)
+    )
+    return answered is None
+
+
 async def _skip_reason(db: AsyncSession, conversation: Conversation) -> str | None:
     """Messages that are saved and wait for the secretary, without processing."""
     customer = await db.get(Customer, conversation.customer_id)
     assert customer is not None
     if customer.is_blocked:
         return "blocked"
-    if conversation.human_handling:
+    if conversation.human_handling and conversation.pending_handoff_inquiry_id is None:
         return "human_handling"
     limits = get_settings().pipeline
     for period, limit in (
@@ -282,9 +351,15 @@ async def load_context(db: AsyncSession, claim: Claim) -> Context:
         if message.id not in claimed
     ][-get_settings().llm.history_messages :]
     state = state_of(conversation)
+    pending = None
+    if conversation.pending_handoff_inquiry_id is not None:
+        inquiry = await db.get(Inquiry, conversation.pending_handoff_inquiry_id)
+        if inquiry is not None and inquiry.deleted_at is None:
+            pending = PendingHandoff(inquiry.id, inquiry.type)
     return Context(
         conversation_id=conversation.id,
         customer_phone=customer.phone_e164,
+        customer_name=customer.display_name,
         history=history,
         current=[_message_text(m) for m in messages if m.id in claimed],
         customer_texts=[m.text or "" for m in messages if m.sender_role == SenderRole.CUSTOMER],
@@ -292,6 +367,7 @@ async def load_context(db: AsyncSession, claim: Claim) -> Context:
         state=state,
         facts=await load_facts(db, conversation, customer, state),
         first_reply=not any(m.sender_role == SenderRole.BOT for m in messages),
+        pending=pending,
     )
 
 
@@ -320,6 +396,9 @@ async def prepare_outcome(llm: LLMService, context: Context) -> Outcome:
         outcome = _llm_failure(InquiryType.OTHER, exc, debug)
         leave(decision)
         outcome.workflow = decision
+        _describe_inquiry(outcome, context, None)
+        if context.pending is not None:
+            _as_follow_up(outcome, context.pending, {})
         return outcome
     analysis = result.output
     debug["analysis"] = analysis.model_dump(mode="json")
@@ -330,12 +409,122 @@ async def prepare_outcome(llm: LLMService, context: Context) -> Outcome:
         "step": decision.state.step,
         "asking": decision.state.asking(),
     }
+    pending = context.pending
+    if pending is not None and decision.action != Action.ANSWER:
+        # Anything but a question the bot can answer goes to the secretary's inquiry. No
+        # collection starts: the state stays as it is.
+        return await _follow_up(llm, context, pending, analysis, debug)
     outcome = await _act(llm, context, analysis, decision, debug)
     if outcome.handoff and decision.action != Action.HANDOFF:
         # The answer failed: the collection so far is kept for the secretary.
         leave(decision)
     outcome.workflow = decision
+    _describe_inquiry(outcome, context, analysis)
+    if pending is not None and outcome.handoff:
+        # The secretary already has this conversation: no second inquiry and no new alert.
+        _as_follow_up(outcome, pending, _follow_up_fields(pending, analysis))
     return outcome
+
+
+def _follow_up_fields(pending: PendingHandoff, analysis: Analysis) -> dict[str, Any]:
+    return handoff_fields(pending.type, given_details(analysis, analysis.customer_name))
+
+
+def _as_follow_up(outcome: Outcome, pending: PendingHandoff, fields: dict[str, Any]) -> None:
+    outcome.inquiry = None
+    outcome.handoff = False
+    outcome.follow_up = FollowUp(pending.inquiry_id, fields)
+
+
+async def _follow_up(
+    llm: LLMService,
+    context: Context,
+    pending: PendingHandoff,
+    analysis: Analysis,
+    debug: dict[str, Any],
+) -> Outcome:
+    """A reply in the model's words after the handoff. When it cannot be worded safely, the
+    fixed handled_ack message."""
+    debug["decision"] = "follow_up"
+    follow_up = FollowUp(pending.inquiry_id, _follow_up_fields(pending, analysis))
+    inquiry = pending.type.value.replace("_", " ")
+    text = await _word(llm, context, analysis, "answer_handoff", {"inquiry": inquiry}, debug)
+    message = OutgoingText(text) if text else OutgoingText("", TemplateKey.HANDLED_ACK)
+    return Outcome(messages=[message], follow_up=follow_up, debug=debug, failure=_failure_in(debug))
+
+
+async def _word(
+    llm: LLMService,
+    context: Context,
+    analysis: Analysis,
+    part_name: str,
+    values: dict[str, str],
+    debug: dict[str, Any],
+) -> str | None:
+    """A message in the model's words for a moment the server decided (a handoff, a recorded
+    request, a follow-up), checked like any other answer and rephrased once. None: send the
+    fixed template instead. A model failure is noted in debug["llm_failure"]."""
+    if analysis.language == Language.OTHER:
+        return None
+    settings = get_settings()
+    prompt = load_prompt("answer")
+    part = load_prompt(part_name)
+    combined = Prompt(f"{prompt.name}+{part.name}", prompt.text, f"{prompt.version}+{part.version}")
+    debug["prompts"][combined.name] = combined.version
+    section = part.render(**values)
+    sources = _sources(context)
+    correction = ""
+    for _ in range(2):
+        system = combined.render(
+            business_name=settings.business_name,
+            knowledge=_knowledge_block(context.knowledge),
+            intent=analysis.intent.value,
+            language=LANGUAGE_NAMES.get(analysis.language, "Hebrew"),
+            collection=section,
+            first_reply="yes" if context.first_reply else "no",
+            correction=correction,
+        )
+        try:
+            result = await llm.call(
+                purpose="answer",
+                prompt=combined,
+                system=system,
+                user=_conversation_block(context),
+                schema=Answer,
+                conversation_id=context.conversation_id,
+            )
+        except LLMFailed as exc:
+            debug["llm_failure"] = exc.reason
+            return None
+        text = result.output.text.strip()
+        if not text:
+            return None
+        violations = check_answer(text, sources, analysis.language.value)
+        debug.setdefault("checks", []).append(
+            [{"code": v.code.value, "value": v.value} for v in violations]
+        )
+        if not violations:
+            return text
+        await llm.mark_blocked(result.log_id, [v.code.value for v in violations])
+        debug.setdefault("blocked_answers", []).append(text)
+        correction = _correction(violations)
+    return None
+
+
+def _failure_in(debug: dict[str, Any]) -> str | None:
+    return FAILURES.get(debug.get("llm_failure", ""))
+
+
+def _describe_inquiry(outcome: Outcome, context: Context, analysis: Analysis | None) -> None:
+    """The details, missing fields and summary of the inquiry the round creates, from the
+    structured analysis only."""
+    plan = outcome.inquiry
+    if plan is None:
+        return
+    given = given_details(analysis, analysis.customer_name) if analysis else {}
+    plan.fields = handoff_fields(plan.type, given)
+    plan.missing = handoff_missing(plan.type, plan.fields)
+    plan.summary = handoff_summary(plan.type, plan.reason, plan.fields, context.customer_name)
 
 
 async def _act(
@@ -350,11 +539,7 @@ async def _act(
             plan = decision.handoff
             assert plan is not None
             debug["decision"] = "handoff"
-            urgent = plan.priority == InquiryPriority.URGENT
-            template = TemplateKey.ESCALATION_URGENT if urgent else TemplateKey.ESCALATION
-            return template_outcome(
-                template, plan.type, plan.priority, plan.reason, handoff=True, debug=debug
-            )
+            return await _handoff(llm, plan, context, analysis, debug)
         case Action.CANCEL:
             return _fixed(TemplateKey.CANCEL_CONFIRMATION, debug)
         case Action.CONFIRM_SAME:
@@ -365,6 +550,37 @@ async def _act(
             return await _record(llm, context, analysis, decision, debug)
         case Action.ANSWER | Action.ASK:
             return await _answer(llm, context, analysis, decision, debug)
+
+
+async def _handoff(
+    llm: LLMService,
+    plan: HandoffPlan,
+    context: Context,
+    analysis: Analysis,
+    debug: dict[str, Any],
+) -> Outcome:
+    """One message: that the secretary has it, and what was recorded, if anything. Worded by
+    the model; the fixed templates when its wording cannot be used."""
+    urgent = plan.reason in URGENT_WORDING
+    template = TemplateKey.ESCALATION_URGENT if urgent else TemplateKey.ESCALATION
+    outcome = template_outcome(
+        template, plan.type, plan.priority, plan.reason, handoff=True, debug=debug
+    )
+    summary = ""
+    names = HANDOFF_FIELDS.get(plan.type)
+    if names:
+        fields = handoff_fields(plan.type, given_details(analysis, None))
+        summary = recorded_lines(names, fields, _sources(context), analysis.language.value)
+        if summary:
+            recorded = OutgoingText("", TemplateKey.HANDOFF_RECORDED, {"summary": summary})
+            outcome.messages.insert(0, recorded)
+    reason = REASON_DESCRIPTIONS.get(plan.reason, "a request for the secretary")
+    values = {"reason": reason, "recorded": summary or "(none)"}
+    text = await _word(llm, context, analysis, "answer_handoff_notice", values, debug)
+    if text:
+        outcome.messages = [OutgoingText(text)]
+    outcome.failure = _failure_in(debug)
+    return outcome
 
 
 def _fixed(template: TemplateKey, debug: dict[str, Any]) -> Outcome:
@@ -379,7 +595,8 @@ async def _record(
     decision: Decision,
     debug: dict[str, Any],
 ) -> Outcome:
-    """The inquiry is created or updated: a fixed summary of what was recorded."""
+    """The inquiry is created or updated: what was recorded, in the model's words, or the
+    fixed summary when its wording cannot be used."""
     messages: list[OutgoingText] = []
     if analysis.intent in NEEDS_KNOWLEDGE:
         # A question in the same message is answered first.
@@ -394,9 +611,17 @@ async def _record(
     )
     created = write.state.inquiry_id is None
     template = TemplateKey.SUMMARY_CREATED if created else TemplateKey.INQUIRY_UPDATED
-    messages.append(OutgoingText("", template, {"summary": summary}))
     debug["decision"] = template.value
-    return Outcome(messages=messages, debug=debug, awaiting_human=True)
+    values = {
+        "change": "recorded" if created else "updated",
+        "flow": FLOW_DESCRIPTIONS[write.state.flow],
+        "recorded": summary or "(none)",
+    }
+    text = await _word(llm, context, analysis, "answer_recorded", values, debug)
+    messages.append(
+        OutgoingText(text) if text else OutgoingText("", template, {"summary": summary})
+    )
+    return Outcome(messages=messages, debug=debug, awaiting_human=True, failure=_failure_in(debug))
 
 
 def _sources(context: Context) -> ApprovedSources:
@@ -462,7 +687,11 @@ async def _answer(
     known_ids = {document.id for document in context.knowledge}
     sources = _sources(context)
     is_price = analysis.intent == Intent.PRICE_QUESTION
-    no_answer = TemplateKey.PRICE_RESPONSE if is_price else TemplateKey.NO_INFORMATION
+    # Each consecutive price question after the first one presses for a price.
+    presses = max(decision.state.price_asks - 1, 0) if is_price else 0
+    no_answer = TemplateKey.NO_INFORMATION
+    if is_price:
+        no_answer = TemplateKey.PRICE_PRESSURE if presses else TemplateKey.PRICE_RESPONSE
     checks: list[list[dict[str, str]]] = []
     blocked: list[str] = []
     correction = ""
@@ -495,10 +724,19 @@ async def _answer(
         unanswered = analysis.intent in NEEDS_KNOWLEDGE and (
             not answer.found_in_knowledge or not used
         )
-        # The model's own wording of "I have no information about this" is used, except for
-        # a price, whose wording is fixed. Without it, or when it fails the checks twice,
+        # The model's own wording of "I have no information about this" (or of "the price
+        # comes from the secretary") is used. Without it, or when it fails the checks twice,
         # the fixed message is sent: not knowing is not a reason to hand off.
-        own_no_answer = unanswered and not is_price and not answer.found_in_knowledge
+        own_no_answer = unanswered and not answer.found_in_knowledge
+        if is_price and not unanswered:
+            decision.state.price_asks = 0
+        if is_price and unanswered and presses > settings.workflow.price_presses:
+            debug["decision"] = "price_pressure"
+            outcome = await _handoff(llm, price_pressure_plan(), context, analysis, debug)
+            assert outcome.inquiry is not None
+            # The price inquiry of her first question, if there is one, is handed off.
+            outcome.inquiry.reuse_open = True
+            return outcome
         text = answer.text.strip()
         prefix: list[OutgoingText] = []
 
@@ -526,6 +764,9 @@ async def _answer(
                 debug["decision"] = "no_information_worded"
                 if in_flow:
                     _note_question(decision, analysis.intent)
+                    return Outcome(messages=[OutgoingText(text)], debug=debug)
+                if presses:
+                    # The first price question already opened the inquiry.
                     return Outcome(messages=[OutgoingText(text)], debug=debug)
                 return Outcome(
                     messages=[OutgoingText(text)],
@@ -569,6 +810,9 @@ def _no_answer(
     if in_flow:
         _note_question(decision, analysis.intent)
         return Outcome(messages=[OutgoingText("", template)], debug=debug)
+    if template == TemplateKey.PRICE_PRESSURE:
+        # The first question already opened the inquiry.
+        return Outcome(messages=[OutgoingText("", template)], debug=debug)
     return template_outcome(
         template, inquiry_type, InquiryPriority.NORMAL, None, handoff=False, debug=debug
     )
@@ -577,7 +821,7 @@ def _no_answer(
 def _llm_failure(inquiry_type: InquiryType, exc: LLMFailed, debug: dict[str, Any]) -> Outcome:
     debug["decision"] = "llm_failed"
     debug["llm_failure"] = exc.reason
-    return template_outcome(
+    outcome = template_outcome(
         TemplateKey.LLM_FAILURE,
         inquiry_type,
         InquiryPriority.URGENT,
@@ -585,6 +829,12 @@ def _llm_failure(inquiry_type: InquiryType, exc: LLMFailed, debug: dict[str, Any
         handoff=True,
         debug=debug,
     )
+    outcome.failure = _failure_of(exc)
+    return outcome
+
+
+def _failure_of(exc: LLMFailed) -> str | None:
+    return FAILURES.get(exc.reason)
 
 
 def _correction(violations: list[Violation]) -> str:
@@ -674,7 +924,8 @@ async def write_outcome(
     cancel_reason = None
     if conversation.status != ConversationStatus.ACTIVE:
         cancel_reason = "conversation_closed"
-    elif conversation.human_handling:
+    elif conversation.human_handling and conversation.pending_handoff_inquiry_id is None:
+        # After a handoff by the bot it is still the bot's to answer, until she takes over.
         cancel_reason = "secretary_took_over"
     if cancel_reason is not None:
         if outcome.messages:
@@ -720,9 +971,22 @@ async def write_outcome(
     if messages and not await _bot_has_written(db, conversation.id):
         messages.insert(0, OutgoingText("", TemplateKey.GREETING))
     if messages:
-        db.add(await _bot_message(db, conversation, messages, outcome.debug, DeliveryStatus.QUEUED))
+        # A handoff message is sent although the conversation is now the secretary's.
+        extra = {"handoff": True} if outcome.handoff else None
+        db.add(
+            await _bot_message(
+                db, conversation, messages, outcome.debug, DeliveryStatus.QUEUED, extra
+            )
+        )
+    if outcome.failure is not None:
+        await queue_failure_alert(db, outcome.failure)
     if outcome.inquiry is not None:
-        await _create_inquiry(db, conversation, claim, outcome)
+        inquiry_id = await _create_inquiry(db, conversation, claim, outcome)
+        conversation.awaiting_human = True
+        if outcome.handoff:
+            conversation.pending_handoff_inquiry_id = inquiry_id
+    if outcome.follow_up is not None:
+        await _add_follow_up(db, conversation, claim, outcome.follow_up)
         conversation.awaiting_human = True
     if outcome.awaiting_human:
         conversation.awaiting_human = True
@@ -795,8 +1059,9 @@ async def _bot_has_written(db: AsyncSession, conversation_id: int) -> bool:
 
 async def _create_inquiry(
     db: AsyncSession, conversation: Conversation, claim: Claim, outcome: Outcome
-) -> None:
-    """Idempotent: a retry of the same messages does not open a second inquiry."""
+) -> int:
+    """Idempotent: a retry of the same messages does not open a second inquiry. Returns the
+    inquiry's id."""
     plan = outcome.inquiry
     assert plan is not None
     existing = await db.scalar(
@@ -806,19 +1071,82 @@ async def _create_inquiry(
         )
     )
     if existing is not None:
-        return
-    db.add(
-        Inquiry(
-            customer_id=conversation.customer_id,
-            conversation_id=conversation.id,
-            type=plan.type,
-            status=InquiryStatus.NEW,
-            priority=plan.priority,
-            details={"message_ids": claim.message_ids},
-            source=InquirySource.BOT,
-            handoff_reason=plan.reason,
+        return existing
+    details = {"message_ids": claim.message_ids, "fields": plan.fields}
+    if plan.reuse_open:
+        inquiry = await db.scalar(
+            select(Inquiry)
+            .where(
+                Inquiry.conversation_id == conversation.id,
+                Inquiry.type == plan.type,
+                Inquiry.status == InquiryStatus.NEW,
+                Inquiry.deleted_at.is_(None),
+            )
+            .order_by(Inquiry.id.desc())
+            .limit(1)
+            .with_for_update()
         )
+        if inquiry is not None:
+            ids = [*inquiry.details.get("message_ids", []), *claim.message_ids]
+            inquiry.details = {**details, "message_ids": ids}
+            inquiry.handoff_reason = plan.reason
+            inquiry.priority = plan.priority
+            inquiry.summary = plan.summary
+            inquiry.missing_fields = plan.missing
+            inquiry.updated_after_creation = True
+            await _alert_if_urgent(db, inquiry)
+            return inquiry.id
+    inquiry = Inquiry(
+        customer_id=conversation.customer_id,
+        conversation_id=conversation.id,
+        type=plan.type,
+        status=InquiryStatus.NEW,
+        priority=plan.priority,
+        details=details,
+        source=InquirySource.BOT,
+        handoff_reason=plan.reason,
+        summary=plan.summary,
+        missing_fields=plan.missing,
+        contact_for=plan.fields.get("contact_for"),
     )
+    db.add(inquiry)
+    await db.flush()
+    await _alert_if_urgent(db, inquiry)
+    return inquiry.id
+
+
+async def _add_follow_up(
+    db: AsyncSession, conversation: Conversation, claim: Claim, follow_up: FollowUp
+) -> None:
+    """What she wrote after the handoff, added to the handed-off inquiry. The secretary sees
+    that it changed; a handled inquiry is reopened. Idempotent like _create_inquiry."""
+    inquiry = await db.get(Inquiry, follow_up.inquiry_id, with_for_update=True)
+    if inquiry is None or inquiry.deleted_at is not None:
+        return
+    ids = list(inquiry.details.get("message_ids", []))
+    if claim.message_ids[0] in ids:
+        return
+    fields = merge_handoff_fields(inquiry.details.get("fields", {}), follow_up.fields)
+    ids += claim.message_ids
+    inquiry.details = {**inquiry.details, "message_ids": ids, "fields": fields}
+    inquiry.missing_fields = handoff_missing(inquiry.type, fields)
+    customer = await db.get(Customer, conversation.customer_id)
+    assert customer is not None
+    inquiry.summary = handoff_summary(
+        inquiry.type, inquiry.handoff_reason, fields, customer.display_name
+    )
+    inquiry.contact_for = fields.get("contact_for", inquiry.contact_for)
+    inquiry.updated_after_creation = True
+    if inquiry.status in REOPENED_STATUSES:
+        inquiry.status = InquiryStatus.IN_PROGRESS
+        inquiry.closed_at = None
+
+
+async def _alert_if_urgent(db: AsyncSession, inquiry: Inquiry) -> None:
+    """The email is queued in the inquiry's transaction and sent by the Worker."""
+    if inquiry.priority == InquiryPriority.URGENT:
+        await db.flush()
+        queue_urgent_alert(db, inquiry)
 
 
 def _finish(messages: list[Message], status: ProcessingStatus, reason: str | None = None) -> None:

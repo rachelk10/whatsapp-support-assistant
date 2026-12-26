@@ -103,6 +103,8 @@ class FlowState:
     open_questions: list[str] = field(default_factory=list)
     # Consecutive unclear messages.
     unclear: int = 0
+    # Consecutive price questions; the answer step resets it when it gives an approved price.
+    price_asks: int = 0
     # A related detail asked in the same question as step, if any.
     also: list[str] = field(default_factory=list)
 
@@ -217,6 +219,7 @@ def decide(
     s = copy.deepcopy(state)
     d = Decision(Action.ANSWER, s, customer_name=_clean(analysis.customer_name))
     s.unclear = s.unclear + 1 if analysis.intent == Intent.UNCLEAR else 0
+    s.price_asks = s.price_asks + 1 if analysis.intent == Intent.PRICE_QUESTION else 0
 
     plan = handoff_for(analysis, in_flow=s.flow is not None)
     if plan is None and s.unclear >= settings.max_unclear:
@@ -233,7 +236,7 @@ def decide(
         d.action = Action.CANCEL
         return d
 
-    given = _given(analysis, d.customer_name)
+    given = given_details(analysis, d.customer_name)
     carry: dict[str, Any] = {}
     # What the inquiry holds, when details she gave before it was loaded are not in it yet.
     baseline: dict[str, Any] | None = None
@@ -374,7 +377,8 @@ def _next(s: FlowState, settings: WorkflowSettings) -> list[str]:
     return due
 
 
-def _given(analysis: Analysis, name: str | None) -> dict[str, Any]:
+def given_details(analysis: Analysis, name: str | None) -> dict[str, Any]:
+    """The details in the analysis, the name she gave and whom the request is for."""
     given = {
         key: value
         for key, value in analysis.extracted.model_dump(mode="json").items()

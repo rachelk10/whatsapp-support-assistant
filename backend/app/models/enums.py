@@ -103,6 +103,8 @@ class HandoffReason(StrEnum):
     ORDER_STATUS = "order_status"
     APPOINTMENT_CHANGE = "appointment_change"
     OUT_OF_SCOPE = "out_of_scope"
+    # The customer pressed for a price that is not in the knowledge base.
+    PRICE_PRESSURE = "price_pressure"
 
 
 class KnowledgeStatus(StrEnum):
@@ -122,3 +124,15 @@ class MistakeCategory(StrEnum):
     UNNEEDED_HANDOFF = "unneeded_handoff"
     WRONG_FIELD = "wrong_field"
     OTHER = "other"
+
+
+class NotificationKind(StrEnum):
+    URGENT_INQUIRY = "urgent_inquiry"
+    DAILY_SUMMARY = "daily_summary"
+    FAILURE = "failure"
+
+
+class NotificationStatus(StrEnum):
+    QUEUED = "queued"
+    SENT = "sent"
+    FAILED = "failed"

@@ -90,6 +90,12 @@ class Conversation(Base):
     current_inquiry_id: Mapped[int | None] = mapped_column(
         ForeignKey("inquiries.id", use_alter=True)
     )
+    # The bot handed this inquiry to the secretary, and she has not taken the conversation
+    # over yet (written or pressed "I'm handling it"). Until then the bot keeps answering,
+    # and adds what the customer writes to this inquiry. human_handling is on meanwhile.
+    pending_handoff_inquiry_id: Mapped[int | None] = mapped_column(
+        ForeignKey("inquiries.id", use_alter=True)
+    )
     created_at: Mapped[CreatedAt]
     updated_at: Mapped[UpdatedAt]
     deleted_at: Mapped[datetime | None]

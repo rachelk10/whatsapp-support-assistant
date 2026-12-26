@@ -73,7 +73,7 @@ The system is one Python Backend with one separate Worker, one database and one 
 **Asynchronous processing rules.**
 
 - An incoming message is saved with `processing_status = pending`. The Worker picks conversations whose last message is older than 3 to 5 seconds, under a lock (`FOR UPDATE SKIP LOCKED` or a per-conversation lock), and processes all the pending messages together.
-- A message stuck in `processing` for more than 5 minutes returns to `pending`. After 3 failures it is marked `failed`, the conversation passes to the secretary and an alert is sent.
+- A message stuck in `processing` for more than 5 minutes returns to `pending`. After 3 failures it is marked `failed`, the conversation passes to the secretary and an alert is sent. Until stage 6 the alert goes to the system administrator only and no inquiry is created; the conversation appears in the waiting list.
 - An outgoing message is written to `Messages` as `queued` in the same transaction that updates the conversation state, and the Worker sends it with backoff. After the attempts are exhausted: `failed`, an alert, and the message is shown to the secretary as "not sent".
 - When processing a message, the Worker checks whether a new customer message or a secretary message arrived while the model was thinking. A secretary message wins: the bot's answer is cancelled and the conversation moves to human handling.
 
@@ -84,7 +84,7 @@ Four central tables hold all the logic: customers, conversations, messages and i
 | Table | Main fields | Note |
 |---|---|---|
 | Customers | id, phone_e164 (nullable), external_id, external_channel, profile_name, display_name, is_blocked | At least one of `phone_e164` or `external_id` (CHECK constraint). The approved name is separate from the profile name |
-| Conversations | id, customer_id, status (active, closed), version, human_handling, last_handoff_ack_at, last_after_hours_check_at, last_customer_message_at, awaiting_human, summary, current_flow, step, collected_data (JSONB), missing_fields, clarification_attempts, current_inquiry_id | The entire conversation state is here. A new conversation starts after 7 days of inactivity |
+| Conversations | id, customer_id, status (active, closed), version, human_handling, last_handoff_ack_at, last_after_hours_check_at, last_customer_message_at, awaiting_human, summary, current_flow, step, collected_data (JSONB), missing_fields, clarification_attempts, current_inquiry_id, pending_handoff_inquiry_id | The entire conversation state is here. A new conversation starts after 7 days of inactivity |
 | Messages | id, conversation_id, direction, sender_role (customer, bot, secretary, system), type, text, attachment_id, external_message_id (unique), processing_status, processing_started_at, delivery_status, attempts, next_attempt_at, sent_by_user_id, metadata (JSONB), created_at | All messages are always saved, even when the bot is off |
 | Inquiries | id, customer_id, conversation_id, type, status, priority (normal, urgent), details (JSONB), summary, customer_visible_status, source, handoff_reason, missing_fields, is_complete, partial_reason, updated_after_creation, acknowledged_update_at, contact_for, is_sensitive, created_at, closed_at | `details` is validated by a schema per type |
 | InquiryNotes | id, inquiry_id, user_id, text, created_at | The secretary's internal notes |
@@ -94,7 +94,8 @@ Four central tables hold all the logic: customers, conversations, messages and i
 | Users | id, name, email, role (secretary, owner), is_active, plus the authentication library's fields | Added by script |
 | WorkHours | id, weekday, start_time, end_time | The secretary's work hours. Bot hours are the complement |
 | ScheduleExceptions | id, date_from, date_to, time_from (nullable), time_to (nullable), mode (closed, secretary_off), note, created_by | Manual exceptions: holidays, vacation, Shabbat |
-| BotSettings | key, value (JSONB), updated_by, updated_at | Manual switch, timers, caps, `last_summary_date` |
+| BotSettings | key, value (JSONB), updated_by, updated_at | Manual switch, timers, caps, `last_summary_date`, `alert_email`, `admin_email`, `daily_summary_time` (defaults in `app.toml`) |
+| Notifications | id, kind (urgent_inquiry, daily_summary, failure), inquiry_id, key, status (queued, sent, failed), attempts, next_attempt_at, sent_at, error, created_at | Email alerts, written in the transaction that causes them and sent by the Worker with retries, like the Outbox. The content is built at sending time, so no customer data is stored here. One daily summary per date (unique `key`) |
 | LLMCallLog | id, conversation_id, purpose, model, prompt_name, prompt_version, tokens_in, tokens_out, cost_estimate, latency_ms, status, error, correlation_id | Metadata only, no prompt content |
 | BotMistakeReports | id, message_id, inquiry_id, reported_by, category, comment, created_at | The "the bot was wrong" button |
 | InboundEvents | id, external_event_id, payload_enc, signature_valid, status, received_at | Built in the WhatsApp stage only |
@@ -149,7 +150,7 @@ Three collection flows, questions from the knowledge base, and complaints. Every
 | Refund and warranty (`refund_warranty`) | Order details, description of the problem, images | The bot neither approves nor denies. It shows a policy only if it is verbatim in the knowledge base |
 | Order status, appointment change or cancellation, request for a representative, unclear message | None | An inquiry to the secretary with a summary, without a promise. Status: the bot gives only the `customer_visible_status` the secretary approved |
 
-**Price question:** the bot does not give a number unless it is in the knowledge base. The wording: "המחיר תלוי בפרטי הפאה והבקשה, ולכן המזכירה תחזור אליך עם הצעה מדויקת." (The price depends on the wig details and the request, so the secretary will get back to you with an exact quote.) Pressing twice triggers a handoff.
+**Price question:** the bot does not give a number unless it is in the knowledge base. The model words this in its own words: the price depends on the wig and the request, so the secretary will get back to her with an exact quote; when she presses, it says so again in other words. The fixed fallback wording (`price_response`, and `price_pressure` for a press): "המחיר תלוי בפרטי הפאה והבקשה, ולכן המזכירה תחזור אליך עם הצעה מדויקת." (The price depends on the wig details and the request, so the secretary will get back to you with an exact quote.) Pressing twice triggers a handoff: the first question gets the price answer, a first press gets it again in other words, and a second press hands off (`price_presses` in `app.toml`).
 
 **Conversation rules.**
 
@@ -157,7 +158,7 @@ Three collection flows, questions from the knowledge base, and complaints. Every
 - Correcting a detail updates it without asking again about the rest.
 - The customer's name is asked once, in the first inquiry, if there is no approved name. The WhatsApp profile name is not considered approved.
 - After two to three misunderstandings at the same step, hand off to the secretary.
-- When all asked fields have been collected, the inquiry is created immediately. The bot tells the customer what was recorded and that she can correct it. A late correction updates the inquiry and sets `updated_after_creation`.
+- When all asked fields have been collected, the inquiry is created immediately. The bot tells the customer what was recorded and that she can correct it, in one or two natural sentences worded by the model from the recorded fields only (the fixed list in `summary_created` is the fallback). A late correction updates the inquiry and sets `updated_after_creation`.
 - A person who says she is buying a gift or is writing on someone else's behalf: `contact_for` is stored on the inquiry, and the customer's name is not overwritten.
 
 **Update or new inquiry** (in order, the first that applies):
@@ -201,7 +202,12 @@ The check is a single function, `is_bot_active(now)`, which is the only source o
 
 **Manual control.** The "the secretary is not available today" switch works until the end of the local day and then turns off. The business owner or the secretary can add exceptions in advance on the settings screen.
 
-**Human handling (`human_handling`).** When the flag is on, the bot does not phrase or send anything in this conversation.
+**Human handling (`human_handling`).** The flag has two phases:
+
+- **Handed off by the bot, not yet taken over** (`pending_handoff_inquiry_id` is set). The bot handed the inquiry to the secretary and she has not written or pressed "I'm handling it" yet. The bot keeps the customer company so she is not met with silence: it answers questions from the knowledge base as usual, and anything else she writes (more of the complaint, a request for a representative, a new request) is added to the handed-off inquiry, which is marked `updated_after_creation`, with no new inquiry, no new alert and no new collection. The reply to such a message is worded by the model (polite, short: it is an automatic assistant, what she wrote was added for the secretary) and goes through the answer checks; if it fails them twice, the `handled_ack` template is sent instead, with no further handoff.
+- **Taken over by the secretary** (she wrote to the customer or pressed "I'm handling it"; `pending_handoff_inquiry_id` is cleared). The bot does not phrase or send anything in this conversation, except `handled_ack`.
+
+A handoff after a repeated processing failure has no inquiry, so it goes straight to the second phase.
 
 It turns on when:
 
@@ -217,18 +223,18 @@ It turns off when:
 
 In the first build stage the first two ways of turning it off are enough, and the rest are added in stage 5.
 
-**The `handled_ack` message.** When the bot is active and the customer writes in a conversation the secretary is handling, the bot sends exactly one message ("הפנייה שלך אצל המזכירה והיא תחזור אליך בשעות הפעילות", meaning "Your inquiry is with the secretary and she will get back to you during working hours") and does not repeat it in the same bot-active period. After that the messages are only saved and appear in the waiting conversations list.
+**The `handled_ack` message.** When the bot is active and the customer writes in a conversation the secretary has taken over, the bot sends exactly one message ("הפנייה שלך אצל המזכירה והיא תחזור אליך בשעות הפעילות", meaning "Your inquiry is with the secretary and she will get back to you during working hours") and does not repeat it in the same bot-active period. It is not sent when the secretary already answered after the customer's messages. After that the messages are only saved and appear in the waiting conversations list. Until stage 5 brings bot-active periods, it is sent once per takeover, and "return to bot" resets it.
 
 **When the bot does not answer even though it is active:**
 
-- `human_handling` is on (except `handled_ack`).
+- The secretary took the conversation over (except `handled_ack`).
 - A secretary message arrived while the bot was thinking. The bot's answer is cancelled (`cancelled`) and the conversation moves to human handling.
 - A closed day.
 - The message is too old: if more than 24 hours passed since it was received (or since the end of the closure), the bot does not answer. An `out_of_scope` inquiry is created for the secretary with the messages verbatim, without model analysis.
 
 ## 8. Handoff to the secretary and alerts
 
-Handoff to the secretary is a regular outcome of a conversation, not a failure. Every handoff creates or updates an inquiry, turns on `human_handling` when needed, and sends an alert.
+Handoff to the secretary is a regular outcome of a conversation, not a failure. Every handoff creates or updates an inquiry, turns on `human_handling` when needed, and sends an alert. Until the secretary takes the conversation over, further messages update the same inquiry (section 7).
 
 | Handoff reason (`handoff_reason`) | Priority | Immediate alert |
 |---|---|---|
@@ -236,16 +242,19 @@ Handoff to the secretary is a regular outcome of a conversation, not a failure. 
 | `human_requested` (the customer asked for a representative) | urgent | Yes |
 | `validation_failed`, `llm_failed`, `unclear_x3` | urgent | Yes |
 | `order_status`, `appointment_change`, `out_of_scope` | normal | No, included in the list and the daily summary |
+| `price_pressure` (she pressed for a price that is not in the knowledge base; the first question's `price_question` inquiry is updated) | normal | No, included in the list and the daily summary |
 | A completed collection (`purchase`, `upgrade`, `styling`) | normal | No, included in the list and the daily summary |
 
-**What is sent to the customer.** One handoff message from a fixed template: what was recorded, that the secretary will get back to her, and during closed hours roughly when. The bot does not promise an exact time and does not promise an outcome.
+**What is sent to the customer.** One handoff message: what was recorded, that the secretary will get back to her, and during closed hours roughly when. The bot does not promise an exact time and does not promise an outcome.
+
+**Model wording with fixed fallbacks.** So that the bot does not sound like a form, the moments the server decides (a handoff, a recorded request, a price that is not in the base, a reply after a handoff) are worded by the model in its own words, from the facts the server gives it, and go through the answer checks like any free-form answer. If the wording is empty, fails the checks twice or the model does not respond, the fixed template for that moment is sent instead, with no further handoff. What must be said is set in the prompt instructions, not in fixed sentences. Messages that must be exact stay fixed templates: the opening message (that she is talking with a bot and the conversation is saved), the model-failure message, and confirmations such as a cancellation or "is it the same request?". The cost: one more model call for a handoff and for a recorded request.
 
 **What the secretary receives.** In every inquiry: a short bot summary (2 to 4 lines), the collected and missing fields, the handoff reason, the priority, and images if sent. The summary is built from the structured fields and not from free model text, so that no detail can be invented in it.
 
 **Alerts.**
 
 - An immediate email alert for an inquiry with priority `urgent`, with a direct link to the inquiry in the interface. No sensitive content beyond the name and the subject.
-- A daily summary email, once a day at a time set in `BotSettings`, with all new inquiries, partial inquiries and conversations waiting for an answer. Its sending is recorded in `last_summary_date`, so a server restart does not send it twice.
+- A daily summary email, once a day at a time set in `BotSettings`, with all new inquiries, partial inquiries and conversations waiting for an answer. Its sending is recorded in `last_summary_date`, so a server restart does not send it twice. When there is nothing to report, a short email says so. Until stage 5 it is sent every day, including Shabbat; from stage 5 on working days only.
 - A failure alert to the system administrator: a message that failed 3 attempts, a failed send, or an LLM provider that does not respond. At most one alert for the same failure per hour.
 - There are no SLA timers, no automatic "we received your message" and no automatic escalation. The "waiting conversations" list in the interface is sorted by how long the customer has been waiting.
 
@@ -260,7 +269,7 @@ The inquiry summary is not a substitute for reading the conversation. Every inqu
 - Prices appear in the base only if the business owner approved them explicitly. The default is that there is no price.
 - A question with no answer in the base gets "I'll check and get back to you" and becomes a `general_question` inquiry. The bot does not complete information from the model's general knowledge.
 
-**Checks on the bot's answer** (in code, before writing to the Outbox). The checks run on the text the model phrased, and only on free-form answers. Fixed templates are not checked.
+**Checks on the bot's answer** (in code, before writing to the Outbox). The checks run on the text the model phrased, including the worded handoff, summary and price messages. Fixed templates are not checked.
 
 | Check | Blocks |
 |---|---|
@@ -335,7 +344,7 @@ An order intended to lead to a working system in the test chat in the middle of 
 | 1. Project skeleton | Code structure, migrations for all tables, login, roles, `/health`, config files | The server starts, migrations run from scratch, login works |
 | 2. Basic answer in the test chat | Test-chat Channel Adapter, message storage, the full pipeline with the LLM provider and the knowledge base, answer checks, Outbox | A question with a price in the base is answered; a question with a price that is not in the base is handed to the secretary |
 | 3. Collection flows and inquiries | The three collection flows, inquiry creation, partial inquiry, topic switch | A complete conversation is collected into one inquiry; a break in the middle creates a partial inquiry after 4 hours |
-| 4. Handoff and alerts | Complaints and refunds, `human_handling`, emails, the daily summary | A complaint that came in goes out immediately with an alert; the bot stayed silent in a conversation in human handling |
+| 4. Handoff and alerts | Complaints and refunds, `human_handling`, emails, the daily summary | A complaint that came in goes out immediately with an alert; after the handoff the bot answers questions and adds the rest to the same inquiry; the bot stayed silent once the secretary took over |
 | 5. Secretary interface and bot hours | The five screens, `WorkHours`, exceptions and the manual switch; collecting messages during closed hours | The secretary returns a conversation to the bot; the bot stayed silent on a Shabbat entered as an exception |
 | 6. Resilience and security | Provider and send failures, daily deletion, backup, handling a message that arrived twice and linking it to the right conversation | A server restart does not lose a message and does not send one twice |
 | 7. WhatsApp connection and pilot | WhatsApp Cloud API Adapter, Webhook signature verification, `InboundEvents`, the echo message, the 24-hour window, internal pilot | One real conversation from the first message to the inquiry, and a secretary message turns the bot off |

@@ -65,11 +65,24 @@ max_asks_per_field = 2
 fields_per_question = 2
 # Consecutive unclear messages before the conversation is handed to the secretary.
 max_unclear = 3
+# Times she may press for a price that is not in the knowledge base. The first question
+# gets price_response, each press price_pressure, and one more press hands off.
+price_presses = 1
 # Longest free-text detail repeated to the customer in the summary of an inquiry.
 summary_value_characters = 80
 
 [outbox]
 backoff_seconds = [5, 30, 120, 600]
+
+[alerts]
+# Recipients. Set them on the settings screen; these are only the defaults.
+# Can also be set by environment variables: ALERTS__ALERT_EMAIL, ALERTS__ADMIN_EMAIL.
+alert_email = ""
+admin_email = ""
+# Israel time.
+daily_summary_time = "08:30"
+failure_alert_minutes = 60
+backoff_seconds = [30, 120, 600]
 
 [answer_checks]
 max_characters = 600

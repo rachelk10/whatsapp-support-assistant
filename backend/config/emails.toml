@@ -1,0 +1,36 @@
+# Wording of the staff emails. Hebrew, plain text.
+# They hold no message content and no details beyond the customer's name and the subject:
+# the secretary opens the link to read the rest.
+
+[urgent]
+subject = "פנייה דחופה: {type}"
+body = """התקבלה פנייה דחופה.
+
+לקוחה: {customer}
+סוג הפנייה: {type}
+סיבה: {reason}
+
+לפנייה: {link}"""
+
+[failure]
+subject = "תקלה במערכת הבוט: {failure}"
+body = """{failure}.
+
+ההתראה על תקלה מהסוג הזה נשלחת לכל היותר פעם ב-{minutes} דקות.
+מצב המערכת: {link}"""
+
+[failures]
+processing_failed = "הודעה של לקוחה לא עובדה אחרי כמה ניסיונות, והשיחה הועברה למזכירה"
+send_failed = "הודעה יוצאת לא נשלחה אחרי כל הניסיונות"
+llm_unavailable = "מודל השפה לא מגיב, והפניות מועברות למזכירה"
+llm_budget = "הגעת לתקרת העלות החודשית של מודל השפה, והפניות מועברות למזכירה"
+
+[summary]
+subject = "סיכום יומי {date}"
+empty = "אין פניות חדשות ואין שיחות שממתינות למענה."
+new_inquiries = "פניות חדשות"
+partial_inquiries = "פניות חלקיות"
+waiting = "שיחות שממתינות למענה"
+urgent = "דחוף"
+waiting_since = "ממתינה מאז"
+no_name = "ללא שם"

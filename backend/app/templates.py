@@ -16,10 +16,13 @@ from app.models import MessageTemplate
 class TemplateKey(StrEnum):
     GREETING = "greeting"
     PRICE_RESPONSE = "price_response"
+    PRICE_PRESSURE = "price_pressure"
     NO_INFORMATION = "no_information"
     LLM_FAILURE = "llm_failure"
     ESCALATION = "escalation"
     ESCALATION_URGENT = "escalation_urgent"
+    HANDOFF_RECORDED = "handoff_recorded"
+    HANDLED_ACK = "handled_ack"
     SUMMARY_CREATED = "summary_created"
     INQUIRY_UPDATED = "inquiry_updated"
     CONFIRM_SAME_REQUEST = "confirm_same_request"

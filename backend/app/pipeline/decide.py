@@ -83,6 +83,15 @@ def handoff_for(analysis: Analysis, *, in_flow: bool) -> HandoffPlan | None:
     return HANDOFFS.get(analysis.intent)
 
 
+# Handoffs whose message to the customer is the urgent wording ("direct handling").
+URGENT_WORDING = {HandoffReason.COMPLAINT, HandoffReason.REFUND_WARRANTY}
+
+
+def price_pressure_plan() -> HandoffPlan:
+    """She pressed for a price the knowledge base does not have once too often."""
+    return HandoffPlan(InquiryType.PRICE_QUESTION, HandoffReason.PRICE_PRESSURE, N)
+
+
 def unclear_plan() -> HandoffPlan:
     """Repeated misunderstandings: the secretary takes over."""
     return HandoffPlan(InquiryType.OTHER, HandoffReason.UNCLEAR_X3, U)
@@ -101,6 +110,23 @@ class InquiryPlan:
     type: InquiryType
     priority: InquiryPriority
     reason: HandoffReason | None
+    # Filled by the processor from the analysis: the details kept, those missing, and the
+    # secretary's summary built from them.
+    fields: dict[str, Any] = field(default_factory=dict)
+    missing: list[str] = field(default_factory=list)
+    summary: str | None = None
+    # Update the conversation's open inquiry of the same type instead of opening another.
+    reuse_open: bool = False
+
+
+@dataclass
+class FollowUp:
+    """After the bot handed off and before the secretary took over: what she writes is added
+    to the handed-off inquiry instead of opening another one."""
+
+    inquiry_id: int
+    # Details from the latest messages, merged into the inquiry's details.
+    fields: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -117,6 +143,9 @@ class Outcome:
     awaiting_human: bool = False
     # For the test chat: analysis, checks, prompt versions. Stored on the bot message.
     debug: dict[str, Any] = field(default_factory=dict)
+    # A failure the administrator is emailed about (see app.notifications.Failure).
+    failure: str | None = None
+    follow_up: FollowUp | None = None
 
 
 def template_outcome(

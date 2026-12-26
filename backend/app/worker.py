@@ -1,4 +1,5 @@
-"""Worker process: processes incoming messages, sends outgoing ones and scans timers.
+"""Worker process: processes incoming messages, sends outgoing messages and email alerts,
+and scans timers (stuck messages, idle collections, the daily summary).
 
 One process in the first version. No queue or scheduler: it polls the database.
 """
@@ -13,6 +14,8 @@ from app.db.session import get_engine, get_sessionmaker
 from app.health import record_heartbeat
 from app.llm.service import LLMService, get_provider
 from app.logging import setup_logging
+from app.mailer import get_email_sender
+from app.notifications import schedule_daily_summary, send_next_notification
 from app.outbox import send_next
 from app.pipeline.inquiries import create_idle_partials
 from app.pipeline.processor import process_next, reset_stuck
@@ -38,6 +41,7 @@ async def run(stop: asyncio.Event) -> None:
             await _guard("timer scan", _scan_timers())
         await _guard("processing", _repeat(lambda: process_next(llm)))
         await _guard("sending", _repeat(_send_one))
+        await _guard("email alerts", _repeat(_send_notification))
         try:
             await asyncio.wait_for(stop.wait(), timeout=settings.poll_seconds)
         except TimeoutError:
@@ -74,11 +78,19 @@ async def _scan_timers() -> None:
         partial = await create_idle_partials(db)
     if partial:
         logger.info("partial inquiries saved after idle time", extra={"fields": {"count": partial}})
+    async with get_sessionmaker()() as db:
+        if await schedule_daily_summary(db):
+            logger.info("daily summary queued")
 
 
 async def _send_one() -> bool:
     async with get_sessionmaker()() as db:
         return await send_next(db)
+
+
+async def _send_notification() -> bool:
+    async with get_sessionmaker()() as db:
+        return await send_next_notification(db, get_email_sender())
 
 
 async def main() -> None:

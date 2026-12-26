@@ -2,6 +2,7 @@
 
 from app.models.conversations import Attachment, Conversation, Customer, Message
 from app.models.inquiries import BotMistakeReport, Inquiry, InquiryNote
+from app.models.notifications import Notification
 from app.models.settings import (
     BotSetting,
     KnowledgeDocument,
@@ -26,6 +27,7 @@ __all__ = [
     "LLMCallLog",
     "Message",
     "MessageTemplate",
+    "Notification",
     "ScheduleException",
     "User",
     "WorkHours",

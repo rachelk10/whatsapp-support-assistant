@@ -16,9 +16,11 @@ from app.config import get_settings
 from app.models import Conversation, Customer, Inquiry, Message
 from app.models.enums import (
     ConversationStatus,
+    HandoffReason,
     InquiryPriority,
     InquirySource,
     InquiryStatus,
+    InquiryType,
     MessageDirection,
     PartialReason,
     ProcessingStatus,
@@ -83,6 +85,50 @@ DETAILS: dict[Flow, type[_Details]] = {
 }
 
 
+class HandoffDetails(_Details):
+    """An inquiry handed to the secretary. Its details are kept when given, never asked."""
+
+    issue_description: Text = None
+    issue_time: Text = None
+    order_reference: Text = None
+
+
+# The details each handed-off type keeps, and those recorded as missing when not given
+# (the order of a complaint only if there is one).
+HANDOFF_FIELDS: dict[InquiryType, tuple[str, ...]] = {
+    InquiryType.COMPLAINT: ("issue_description", "issue_time", "order_reference"),
+    InquiryType.REFUND_WARRANTY: ("order_reference", "issue_description"),
+}
+HANDOFF_EXPECTED: dict[InquiryType, tuple[str, ...]] = {
+    InquiryType.COMPLAINT: ("issue_description", "issue_time"),
+    InquiryType.REFUND_WARRANTY: ("order_reference", "issue_description"),
+}
+
+
+def handoff_fields(inquiry_type: InquiryType, given: dict[str, Any]) -> dict[str, Any]:
+    """The details of a handed-off inquiry, validated by its schema."""
+    allowed = (NAME, CONTACT_FOR, *HANDOFF_FIELDS.get(inquiry_type, ()))
+    fields = {name: given[name] for name in allowed if given.get(name)}
+    return HandoffDetails.model_validate(fields).model_dump(mode="json", exclude_none=True)
+
+
+def merge_handoff_fields(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
+    """Details she adds after the handoff. A new text detail is added to the one recorded,
+    so that nothing she said is lost; her name and whom it is for are replaced."""
+    merged = dict(old)
+    for name, value in new.items():
+        before = merged.get(name)
+        if not before or name in (NAME, CONTACT_FOR):
+            merged[name] = value
+        elif str(value) not in str(before):
+            merged[name] = f"{before}; {value}"
+    return merged
+
+
+def handoff_missing(inquiry_type: InquiryType, fields: dict[str, Any]) -> list[str]:
+    return [name for name in HANDOFF_EXPECTED.get(inquiry_type, ()) if name not in fields]
+
+
 def validated_fields(flow: Flow, fields: dict[str, Any]) -> dict[str, Any]:
     """The details of an inquiry, validated by the schema of its type."""
     return DETAILS[flow].model_validate(fields).model_dump(mode="json", exclude_none=True)
@@ -106,6 +152,7 @@ def state_of(conversation: Conversation) -> FlowState:
         resume_step=data.get("resume_step"),
         open_questions=list(data.get("open_questions", [])),
         unclear=conversation.clarification_attempts,
+        price_asks=int(data.get("price_asks", 0)),
     )
 
 
@@ -121,6 +168,7 @@ def store_state(conversation: Conversation, state: FlowState) -> None:
         "pending": state.pending,
         "resume_step": state.resume_step,
         "open_questions": state.open_questions,
+        "price_asks": state.price_asks,
     }
     conversation.missing_fields = state.missing()
     conversation.clarification_attempts = state.unclear
@@ -194,14 +242,21 @@ def _field_label(name: str) -> str:
 def customer_summary(
     flow: Flow, fields: dict[str, Any], sources: ApprovedSources, language: str
 ) -> str:
-    """The recorded details, one per line, for the summary template.
+    """The recorded details, one per line, for the summary template."""
+    return recorded_lines(flow_fields(flow), fields, sources, language)
+
+
+def recorded_lines(
+    names: tuple[str, ...], fields: dict[str, Any], sources: ApprovedSources, language: str
+) -> str:
+    """The recorded details, one per line, for a template the customer receives.
 
     Built from the structured fields, not from model text. A free-text detail goes through
     the answer checks, so that a price, date, promise or contact detail the model put into a
     field never reaches the customer; such a detail is left out of the message only.
     """
     lines = []
-    for name in flow_fields(flow):
+    for name in names:
         if name not in fields:
             continue
         text = _value_text(name, fields[name])
@@ -237,6 +292,39 @@ def secretary_summary(state: FlowState) -> str:
         names = words["values"]["open_questions"]
         questions = ", ".join(names.get(q, q) for q in state.open_questions)
         lines.append(f"{_field_label('open_questions')}: {questions}")
+    return "\n".join(lines)
+
+
+def handoff_summary(
+    inquiry_type: InquiryType,
+    reason: HandoffReason | None,
+    fields: dict[str, Any],
+    customer_name: str | None,
+) -> str:
+    """Two to four lines for the secretary about an inquiry the bot did not collect,
+    built from the structured fields only."""
+    words = labels()
+    head = [words["types"].get(inquiry_type.value, inquiry_type.value)]
+    name = fields.get(NAME) or customer_name
+    if name:
+        head.append(f"{_field_label(NAME)}: {_value_text(NAME, name)}")
+    if CONTACT_FOR in fields:
+        contact_for = _value_text(CONTACT_FOR, fields[CONTACT_FOR])
+        head.append(f"{_field_label(CONTACT_FOR)}: {contact_for}")
+    lines = [" · ".join(head)]
+    if reason is not None:
+        reason_text = words["reasons"].get(reason.value, reason.value)
+        lines.append(f"{words['summary']['reason']}: {reason_text}")
+    recorded = [
+        f"{_field_label(n)}: {_value_text(n, fields[n])}"
+        for n in HANDOFF_FIELDS.get(inquiry_type, ())
+        if n in fields
+    ]
+    if recorded:
+        lines.append(f"{words['summary']['recorded']}: " + "; ".join(recorded))
+    missing = handoff_missing(inquiry_type, fields)
+    if missing:
+        lines.append(f"{words['summary']['missing']}: " + ", ".join(map(_field_label, missing)))
     return "\n".join(lines)
 
 

@@ -25,6 +25,9 @@ styling_service = "סוג הסירוק"
 requested_time = "מועד מבוקש"
 additional_details = "פרטים נוספים"
 open_questions = "שאלות שהועברו למזכירה"
+issue_description = "מה קרה"
+issue_time = "מתי"
+order_reference = "פרטי ההזמנה"
 
 [values.color]
 black = "שחור"
@@ -76,3 +79,32 @@ general_question = "שאלה כללית"
 [summary]
 recorded = "נרשם"
 missing = "חסר"
+reason = "סיבת ההעברה"
+
+# Inquiry types, for the secretary's summary and the emails.
+[types]
+purchase = "רכישת פאה"
+upgrade = "חידוש או צביעה"
+styling = "סירוק"
+general_question = "שאלה כללית"
+price_question = "שאלה על מחיר"
+order_status = "סטטוס הזמנה"
+appointment_change = "שינוי תור"
+appointment_cancel = "ביטול תור"
+complaint = "תלונה"
+refund_warranty = "החזר או אחריות"
+handoff_request = "בקשה לדבר עם נציגה"
+other = "אחר"
+
+# Why the bot handed the inquiry to the secretary.
+[reasons]
+complaint = "תלונה"
+refund_warranty = "החזר או אחריות"
+human_requested = "הלקוחה ביקשה לדבר עם נציגה"
+validation_failed = "התשובה של הבוט לא עברה את הבדיקות"
+llm_failed = "תקלה במודל השפה"
+unclear_x3 = "הבוט לא הבין את הלקוחה כמה פעמים"
+order_status = "שאלה על הזמנה"
+appointment_change = "שינוי או ביטול תור"
+out_of_scope = "מחוץ לתחום הבוט"
+price_pressure = "הלקוחה ביקשה מחיר שאין במאגר"
