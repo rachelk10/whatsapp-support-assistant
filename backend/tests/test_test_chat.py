@@ -76,3 +76,19 @@ async def test_the_test_chat_does_not_exist_in_production(monkeypatch):
         assert (await http.get(f"{CHAT}/customers")).status_code == 404
         assert (await http.post(f"{CHAT}/customers", json={"name": "x"})).status_code == 404
     assert not any(getattr(route, "path", "").startswith(CHAT) for route in app.routes)
+
+
+async def test_mock_time_for_bot_hours(client, db):
+    await log_in_as(client, db, UserRole.OWNER)
+    assert (await client.get(f"{CHAT}/clock")).json()["mocked"] is False
+    # Sunday 10:00 with no work hours set: the bot is active.
+    clock = (await client.put(f"{CHAT}/clock", json={"now": "2027-01-03T10:00:00"})).json()
+    assert clock["mocked"] is True
+    assert clock["now"].startswith("2027-01-03T10:00")
+    assert (clock["bot_mode"], clock["reason"]) == ("active", "outside_work_hours")
+    assert (await client.put(f"{CHAT}/clock", json={"now": None})).json()["mocked"] is False
+
+
+async def test_only_the_owner_moves_the_clock(client, db):
+    await log_in_as(client, db, UserRole.SECRETARY)
+    assert (await client.put(f"{CHAT}/clock", json={"now": None})).status_code == 403

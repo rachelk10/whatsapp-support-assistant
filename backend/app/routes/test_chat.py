@@ -10,10 +10,12 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.deps import require_owner
+from app.bot_hours import ISRAEL, MOCK_OFFSET, bot_status, hours_clock
+from app.bot_settings import put_bot_setting
 from app.channels.test_chat import CHANNEL
 from app.db.session import get_db
 from app.errors import ApiError
@@ -262,3 +264,46 @@ async def reset(
     """Close the conversation, so the next message starts a new one."""
     conversation = await _active_or_404(db, await _customer(db, customer_id))
     await close_conversation(db, conversation)
+
+
+class ClockIn(BaseModel):
+    # Israel time when no offset is given. None: back to the real clock.
+    now: datetime | None
+
+
+class ClockOut(BaseModel):
+    now: datetime
+    mocked: bool
+    bot_mode: str
+    reason: str
+
+
+async def _clock(db: AsyncSession) -> ClockOut:
+    real = await db.scalar(select(func.now()))
+    now = await hours_clock(db, real)
+    status = await bot_status(db, real)
+    return ClockOut(
+        now=now.astimezone(ISRAEL), mocked=now != real, bot_mode=status.mode, reason=status.reason
+    )
+
+
+@router.get("/clock")
+async def get_clock(
+    _: User = Depends(require_owner), db: AsyncSession = Depends(get_db)
+) -> ClockOut:
+    return await _clock(db)
+
+
+@router.put("/clock")
+async def set_clock(
+    body: ClockIn, user: User = Depends(require_owner), db: AsyncSession = Depends(get_db)
+) -> ClockOut:
+    """Mock time for testing bot hours. It moves on from the time set, like a real clock, and
+    changes only what the hours rules see."""
+    offset = None
+    if body.now is not None:
+        target = body.now if body.now.tzinfo else body.now.replace(tzinfo=ISRAEL)
+        offset = (target - await db.scalar(select(func.now()))).total_seconds()
+    await put_bot_setting(db, MOCK_OFFSET, offset, user.id)
+    await db.commit()
+    return await _clock(db)

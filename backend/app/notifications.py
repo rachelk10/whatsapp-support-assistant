@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.bot_settings import bot_setting
 from app.config import get_settings
 from app.mailer import EmailSender
 from app.models import BotSetting, Conversation, Customer, Inquiry, Message, Notification
@@ -65,12 +66,6 @@ def _wording(path: Path) -> dict[str, Any]:
 
 def wording() -> dict[str, Any]:
     return _wording(get_settings().alerts.emails_file)
-
-
-async def bot_setting(db: AsyncSession, key: str, default: Any) -> Any:
-    """A value from bot_settings, or the default from app.toml."""
-    value = await db.scalar(select(BotSetting.value).where(BotSetting.key == key))
-    return default if value in (None, "") else value
 
 
 # --- Queueing. Each is part of the caller's transaction. ---

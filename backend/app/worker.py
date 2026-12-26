@@ -1,5 +1,5 @@
 """Worker process: processes incoming messages, sends outgoing messages and email alerts,
-and scans timers (stuck messages, idle collections, the daily summary).
+and scans timers (bot state changes, stuck messages, idle collections, the daily summary).
 
 One process in the first version. No queue or scheduler: it polls the database.
 """
@@ -9,6 +9,9 @@ import logging
 import signal
 import time
 
+from sqlalchemy import func, select
+
+from app.bot_hours import current_period
 from app.config import get_settings
 from app.db.session import get_engine, get_sessionmaker
 from app.health import record_heartbeat
@@ -68,6 +71,10 @@ async def _heartbeat() -> None:
 
 
 async def _scan_timers() -> None:
+    async with get_sessionmaker()() as db:
+        # Notices a change of bot state even when no message comes in.
+        await current_period(db, await db.scalar(select(func.now())))
+        await db.commit()
     async with get_sessionmaker()() as db:
         reset = await reset_stuck(db)
     if reset:
