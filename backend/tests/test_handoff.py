@@ -721,7 +721,7 @@ async def test_a_conversation_the_secretary_answered_is_not_waiting(db, cid):
     await record_secretary_message(db, conversation, "היי")
     assert await waiting_conversations(db) == []
     await say(cid, "תודה")
-    assert [row[0] for row in await waiting_conversations(db)] == [conversation.id]
+    assert [w.conversation_id for w in await waiting_conversations(db)] == [conversation.id]
 
 
 # --- Moments worded by the model, with the fixed templates as a fallback ---

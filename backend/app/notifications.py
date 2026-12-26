@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
@@ -23,6 +23,7 @@ from sqlalchemy.orm import aliased
 from app.bot_hours import BotMode, bot_status, is_working_day
 from app.bot_settings import bot_setting
 from app.config import get_settings
+from app.inbox import RECEIVED_MODE
 from app.mailer import EmailSender
 from app.models import BotSetting, Conversation, Customer, Inquiry, Message, Notification
 from app.models.enums import (
@@ -31,6 +32,7 @@ from app.models.enums import (
     InquiryStatus,
     NotificationKind,
     NotificationStatus,
+    ProcessingStatus,
     SenderRole,
 )
 from app.pipeline.inquiries import OPEN_STATUSES, labels
@@ -295,9 +297,9 @@ async def _summary_email(db: AsyncSession, day: date) -> Email:
     new = [line(i, c) for i, c in open_inquiries if i.status == InquiryStatus.NEW and i.is_complete]
     partial = [line(i, c) for i, c in open_inquiries if not i.is_complete]
     waiting = [
-        f"- {_customer_name(customer, words)} · {text['waiting_since']} "
-        f"{since.astimezone(ISRAEL):%d.%m %H:%M} · {_link(f'/conversations/{conversation_id}')}"
-        for conversation_id, customer, since in await waiting_conversations(db)
+        f"- {_customer_name(w.customer, words)} · {text['waiting_since']} "
+        f"{w.since.astimezone(ISRAEL):%d.%m %H:%M} · {_link(f'/conversations/{w.conversation_id}')}"
+        for w in await waiting_conversations(db)
     ]
     for title, items in (
         (text["new_inquiries"], new),
@@ -310,9 +312,20 @@ async def _summary_email(db: AsyncSession, day: date) -> Email:
     return Email(_fill(text["subject"], date=f"{day:%d.%m.%Y}"), body)
 
 
-async def waiting_conversations(db: AsyncSession) -> list[tuple[int, Customer, datetime]]:
-    """Conversations the secretary is handling in which the customer wrote after the
-    secretary's last message: the conversation id, the customer, and since when."""
+@dataclass(frozen=True)
+class Waiting:
+    conversation_id: int
+    customer: Customer
+    # Her first message that has not been answered.
+    since: datetime
+    human_handling: bool
+
+
+async def waiting_conversations(db: AsyncSession) -> list[Waiting]:
+    """Conversations in which the customer wrote and nobody answered yet, the longest wait
+    first. Counted after the secretary's last message: in human handling, every customer
+    message; otherwise the messages the bot did not answer (they came while the secretary
+    was available, wait for her reply to after_hours_check, were too old, or failed)."""
     secretary = aliased(Message)
     last_secretary = (
         select(func.max(secretary.created_at))
@@ -323,25 +336,34 @@ async def waiting_conversations(db: AsyncSession) -> list[tuple[int, Customer, d
         .correlate(Conversation)
         .scalar_subquery()
     )
+    received = Message.extra[RECEIVED_MODE].astext
+    not_for_the_bot = or_(
+        Message.processing_status.in_([ProcessingStatus.SKIPPED, ProcessingStatus.FAILED]),
+        and_(
+            Message.processing_status == ProcessingStatus.PENDING,
+            received.is_distinct_from(BotMode.ACTIVE.value),
+        ),
+    )
     since = (
         select(func.min(Message.created_at))
         .where(
             Message.conversation_id == Conversation.id,
             Message.sender_role == SenderRole.CUSTOMER,
             or_(last_secretary.is_(None), Message.created_at > last_secretary),
+            or_(Conversation.human_handling.is_(True), not_for_the_bot),
         )
         .correlate(Conversation)
         .scalar_subquery()
     )
     rows = await db.execute(
-        select(Conversation.id, Customer, since.label("since"))
+        select(Conversation.id, Customer, since.label("since"), Conversation.human_handling)
         .join(Customer, Customer.id == Conversation.customer_id)
         .where(
             Conversation.status == ConversationStatus.ACTIVE,
             Conversation.deleted_at.is_(None),
-            Conversation.human_handling.is_(True),
+            Customer.is_blocked.is_(False),
             since.is_not(None),
         )
         .order_by(since)
     )
-    return [(row[0], row[1], row[2]) for row in rows]
+    return [Waiting(row[0], row[1], row[2], row[3]) for row in rows]

@@ -11,6 +11,9 @@ MFA_RESET = "mfa_reset"
 USER_CREATED = "user_created"
 PASSWORD_CHANGED = "password_changed"
 ROLE_CHANGED = "role_changed"
+# The one settings change that is logged: when the bot works.
+BOT_SWITCH = "bot_switch"
+SCHEDULE_CHANGED = "schedule_changed"
 
 
 def add_audit(

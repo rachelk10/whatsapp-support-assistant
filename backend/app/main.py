@@ -13,6 +13,9 @@ from app.errors import register_error_handlers
 from app.health import router as health_router
 from app.logging import setup_logging
 from app.middleware import RequestContextMiddleware
+from app.routes.bot import router as bot_router
+from app.routes.conversations import router as conversations_router
+from app.routes.inquiries import router as inquiries_router
 
 
 @asynccontextmanager
@@ -37,6 +40,9 @@ def create_app() -> FastAPI:
     register_error_handlers(app)
     app.include_router(health_router)
     app.include_router(auth_router, prefix="/api/v1")
+    app.include_router(inquiries_router, prefix="/api/v1")
+    app.include_router(conversations_router, prefix="/api/v1")
+    app.include_router(bot_router, prefix="/api/v1")
     if not is_prod:
         # Not registered at all in production, rather than disabled by a setting.
         from app.routes.test_chat import router as test_chat_router

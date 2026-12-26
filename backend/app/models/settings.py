@@ -30,6 +30,9 @@ class KnowledgeDocument(Base):
     source_key: Mapped[str | None] = mapped_column(String(400), unique=True)
     # Made-up content for development. Never loaded in production.
     is_dummy: Mapped[bool] = mapped_column(default=False, server_default="false")
+    # Taken off the air by the business owner on the knowledge screen. The files decide what
+    # is approved; sync-knowledge never changes this.
+    hidden: Mapped[bool] = mapped_column(default=False, server_default="false")
     valid_from: Mapped[datetime | None]
     valid_until: Mapped[datetime | None]
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))

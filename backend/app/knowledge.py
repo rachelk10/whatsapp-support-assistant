@@ -61,6 +61,7 @@ async def load_knowledge(db: AsyncSession) -> list[KnowledgeDocument]:
         select(document)
         .where(
             document.status == KnowledgeStatus.PUBLISHED,
+            document.hidden.is_(False),
             document.deleted_at.is_(None),
             or_(document.valid_from.is_(None), document.valid_from <= func.now()),
             or_(document.valid_until.is_(None), document.valid_until > func.now()),
