@@ -21,6 +21,8 @@ class Intent(StrEnum):
     CANCEL_REQUEST = "cancel_request"
     GREETING_OR_OFFTOPIC = "greeting_or_offtopic"
     UNCLEAR = "unclear"
+    # Her reply to after_hours_check: she already got an answer.
+    ALREADY_ANSWERED = "already_answered"
 
 
 class Language(StrEnum):

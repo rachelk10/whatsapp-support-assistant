@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.bot_hours import BotMode, bot_status, is_working_day
 from app.bot_settings import bot_setting
 from app.config import get_settings
 from app.mailer import EmailSender
@@ -41,6 +42,8 @@ LAST_SUMMARY_DATE = "last_summary_date"
 SUMMARY_TIME = "daily_summary_time"
 ALERT_EMAIL = "alert_email"
 ADMIN_EMAIL = "admin_email"
+# How often an alert held back by a closure is looked at again.
+CLOSURE_RECHECK = timedelta(minutes=1)
 
 
 class Failure:
@@ -103,7 +106,8 @@ async def schedule_daily_summary(db: AsyncSession, now: datetime | None = None) 
     default = get_settings().alerts.daily_summary_time
     at = time.fromisoformat(await bot_setting(db, SUMMARY_TIME, default))
     today = local.date().isoformat()
-    if local.time() < at:
+    if local.time() < at or not await is_working_day(db, local.date()):
+        # On a day off it waits for the next working day, and covers both.
         await db.rollback()
         return False
     last = await db.scalar(
@@ -153,6 +157,15 @@ async def send_next_notification(db: AsyncSession, sender: EmailSender) -> bool:
         return False
     fields = {"notification_id": notification.id, "kind": notification.kind.value}
 
+    now = await db.scalar(select(func.now()))
+    if notification.kind != NotificationKind.FAILURE:
+        # Staff are not emailed on Shabbat or a holiday: the alert waits for its end.
+        # Failures still reach the administrator at once.
+        if (await bot_status(db, now)).mode == BotMode.CLOSED:
+            notification.next_attempt_at = now + CLOSURE_RECHECK
+            await db.commit()
+            return True
+
     recipient = await _recipient(db, notification.kind)
     if not recipient:
         notification.status = NotificationStatus.FAILED
@@ -165,7 +178,7 @@ async def send_next_notification(db: AsyncSession, sender: EmailSender) -> bool:
     try:
         await sender.send(recipient, email.subject, email.body)
     except Exception as exc:
-        _retry_later(notification, await db.scalar(select(func.now())), type(exc).__name__)
+        _retry_later(notification, now, type(exc).__name__)
     else:
         notification.status = NotificationStatus.SENT
         notification.sent_at = func.now()

@@ -3,7 +3,9 @@
 1. Claim: a conversation whose last customer message is older than the debounce interval.
    Its pending messages move to processing, committed, so that no other round takes them.
 2. Pre-checks: blocked customer, rate limit, human handling, repeated failure. In a
-   conversation the secretary took over, one handled_ack message is sent and nothing else.
+   conversation the secretary took over, one handled_ack message is sent in each period the
+   bot is active, and nothing else. Messages that waited while the bot was not active get
+   one after_hours_check message first, or, when too old, become an inquiry unanswered.
    After a handoff by the bot and before the secretary takes over, the bot goes on
    answering, and what the customer adds goes to the handed-off inquiry (a follow-up).
 3. Context, analysis (LLM), the server's decision, wording (LLM) and the answer checks.
@@ -18,15 +20,16 @@ import copy
 import logging
 import uuid
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.answer_checks import ApprovedSources, Violation, check_answer
-from app.bot_hours import is_bot_active
+from app.bot_hours import BotMode, BotPeriod, current_period, is_bot_active, last_closure
 from app.config import get_settings
+from app.inbox import RECEIVED_MODE
 from app.knowledge import load_knowledge
 from app.llm.service import LLMFailed, LLMService
 from app.logging import correlation_id
@@ -91,7 +94,12 @@ from app.pipeline.workflow import (
     record_question,
 )
 from app.prompts import Prompt, load_prompt
-from app.templates import TemplateKey, render
+from app.templates import (
+    WITH_RETURN_TIME,
+    TemplateKey,
+    render_with_return_time,
+    return_time,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +166,10 @@ class Context:
     # The bot has not written in this conversation yet: the greeting opens its reply.
     first_reply: bool = False
     pending: PendingHandoff | None = None
+    # How many of `current` she wrote before after_hours_check; the rest reply to it.
+    before_check: int = 0
+    # When the secretary is back at work, in words ("מחר ב-9:00"), or None when unknown.
+    secretary_returns: str | None = None
 
 
 async def process_next(llm: LLMService) -> bool:
@@ -209,7 +221,15 @@ async def claim_next(db: AsyncSession) -> Claim | None:
     conversation = await db.scalar(
         select(Conversation)
         .join(latest, latest.c.conversation_id == Conversation.id)
-        .where(latest.c.latest <= now - timedelta(seconds=settings.debounce_seconds), ~busy)
+        .where(
+            latest.c.latest <= now - timedelta(seconds=settings.debounce_seconds),
+            ~busy,
+            # After after_hours_check the messages wait for her reply.
+            or_(
+                Conversation.last_after_hours_check_at.is_(None),
+                latest.c.latest > Conversation.last_after_hours_check_at,
+            ),
+        )
         .order_by(latest.c.latest)
         .limit(1)
         # NO KEY UPDATE, so that saving a new message in this conversation is not blocked.
@@ -227,13 +247,16 @@ async def claim_next(db: AsyncSession) -> Claim | None:
         )
     )
     claim = Claim(conversation.id)
+    period = await current_period(db, now)
 
     reason = await _skip_reason(db, conversation)
     if reason is not None:
         for message in messages:
             message.processing_status = ProcessingStatus.SKIPPED
             message.extra = {**message.extra, "skip_reason": reason}
-        if reason == "human_handling" and await _needs_handled_ack(db, conversation, messages):
+        if reason == "human_handling" and await _needs_handled_ack(
+            db, conversation, messages, period
+        ):
             # The bot is active: once, she is told that the secretary has her inquiry.
             ack = OutgoingText("", TemplateKey.HANDLED_ACK)
             db.add(
@@ -245,6 +268,24 @@ async def claim_next(db: AsyncSession) -> Claim | None:
             conversation.version += 1
         await db.commit()
         return claim
+
+    waited = _waited(conversation, messages, period)
+    if waited:
+        if await _too_old(db, waited, now):
+            await _unanswered_inquiry(db, conversation, waited)
+            messages = [m for m in messages if m not in waited]
+            if not messages:
+                await db.commit()
+                return claim
+        else:
+            # Before anything else, once: did she already get an answer? Her reply is
+            # processed together with these messages.
+            check = OutgoingText("", TemplateKey.AFTER_HOURS_CHECK)
+            db.add(await _bot_message(db, conversation, [check], {}, DeliveryStatus.QUEUED))
+            conversation.last_after_hours_check_at = now
+            conversation.version += 1
+            await db.commit()
+            return claim
 
     if any(message.attempts >= settings.max_attempts for message in messages):
         for message in messages:
@@ -270,11 +311,14 @@ async def claim_next(db: AsyncSession) -> Claim | None:
 
 
 async def _needs_handled_ack(
-    db: AsyncSession, conversation: Conversation, messages: list[Message]
+    db: AsyncSession, conversation: Conversation, messages: list[Message], period: BotPeriod
 ) -> bool:
-    """Once per takeover ("return to bot" clears it), and not when the secretary already
-    answered after her messages."""
-    if conversation.last_handoff_ack_at is not None or not messages:
+    """Once in each period the bot is active, and not when the secretary already answered
+    after her messages."""
+    if not messages:
+        return False
+    acked = conversation.last_handoff_ack_at
+    if acked is not None and acked >= period.since:
         return False
     answered = await db.scalar(
         select(Message.id)
@@ -286,6 +330,71 @@ async def _needs_handled_ack(
         .limit(1)
     )
     return answered is None
+
+
+def _waited(
+    conversation: Conversation, messages: list[Message], period: BotPeriod
+) -> list[Message]:
+    """Messages that arrived while the secretary was available or on a closed day and were
+    not answered: the secretary did not write after them (that turns human_handling on), and
+    after_hours_check was not sent yet in this period."""
+    if conversation.human_handling or period.mode != BotMode.ACTIVE:
+        return []
+    checked = conversation.last_after_hours_check_at
+    if checked is not None and checked >= period.since:
+        return []
+    inactive = (BotMode.SECRETARY_AVAILABLE.value, BotMode.CLOSED.value)
+    return [m for m in messages if m.extra.get(RECEIVED_MODE) in inactive]
+
+
+async def _too_old(db: AsyncSession, waited: list[Message], now: datetime) -> bool:
+    """The newest of them is older than the maximum age. A message that arrived on a closed
+    day is counted from the end of the closure."""
+    newest = max(waited, key=lambda m: m.created_at)
+    since = newest.created_at
+    closure = await last_closure(db)
+    if (
+        newest.extra.get(RECEIVED_MODE) == BotMode.CLOSED.value
+        and closure is not None
+        and closure[0] <= since < closure[1]
+    ):
+        since = closure[1]
+    max_age = timedelta(hours=get_settings().pipeline.backlog_max_age_hours)
+    return now - since > max_age
+
+
+async def _unanswered_inquiry(
+    db: AsyncSession, conversation: Conversation, waited: list[Message]
+) -> None:
+    """Too old to answer: an out_of_scope inquiry with her messages as she wrote them, and no
+    model analysis. Nothing is sent to her."""
+    customer = await db.get(Customer, conversation.customer_id)
+    assert customer is not None
+    texts = [_message_text(m) for m in waited]
+    hours = get_settings().pipeline.backlog_max_age_hours
+    note = labels()["summary"]["too_old"].replace("{hours}", f"{hours:g}")
+    summary = handoff_summary(
+        InquiryType.OTHER, HandoffReason.OUT_OF_SCOPE, {}, customer.display_name
+    )
+    inquiry = Inquiry(
+        customer_id=conversation.customer_id,
+        conversation_id=conversation.id,
+        type=InquiryType.OTHER,
+        status=InquiryStatus.NEW,
+        priority=InquiryPriority.NORMAL,
+        details={
+            "message_ids": [m.id for m in waited],
+            "fields": {"issue_description": "\n".join(texts)},
+        },
+        source=InquirySource.BOT,
+        handoff_reason=HandoffReason.OUT_OF_SCOPE,
+        summary=f"{summary}\n{note}",
+        missing_fields=[],
+    )
+    db.add(inquiry)
+    _finish(waited, ProcessingStatus.SKIPPED, "too_old")
+    conversation.awaiting_human = True
+    conversation.version += 1
 
 
 async def _skip_reason(db: AsyncSession, conversation: Conversation) -> str | None:
@@ -351,6 +460,11 @@ async def load_context(db: AsyncSession, claim: Claim) -> Context:
         if message.id not in claimed
     ][-get_settings().llm.history_messages :]
     state = state_of(conversation)
+    current = [m for m in messages if m.id in claimed]
+    checked = conversation.last_after_hours_check_at
+    before_check = 0
+    if checked is not None and any(m.created_at >= checked for m in current):
+        before_check = sum(1 for m in current if m.created_at < checked)
     pending = None
     if conversation.pending_handoff_inquiry_id is not None:
         inquiry = await db.get(Inquiry, conversation.pending_handoff_inquiry_id)
@@ -361,13 +475,15 @@ async def load_context(db: AsyncSession, claim: Claim) -> Context:
         customer_phone=customer.phone_e164,
         customer_name=customer.display_name,
         history=history,
-        current=[_message_text(m) for m in messages if m.id in claimed],
+        current=[_message_text(m) for m in current],
         customer_texts=[m.text or "" for m in messages if m.sender_role == SenderRole.CUSTOMER],
         knowledge=await load_knowledge(db),
         state=state,
         facts=await load_facts(db, conversation, customer, state),
         first_reply=not any(m.sender_role == SenderRole.BOT for m in messages),
         pending=pending,
+        before_check=before_check,
+        secretary_returns=await return_time(db, await db.scalar(select(func.now()))),
     )
 
 
@@ -402,6 +518,11 @@ async def prepare_outcome(llm: LLMService, context: Context) -> Outcome:
         return outcome
     analysis = result.output
     debug["analysis"] = analysis.model_dump(mode="json")
+    if analysis.intent == Intent.ALREADY_ANSWERED:
+        if context.before_check and context.pending is None:
+            return await _already_answered(llm, context, analysis, debug)
+        # Only an answer to after_hours_check means that.
+        analysis.intent = Intent.GREETING_OR_OFFTOPIC
 
     decision = decide(context.state, analysis, context.facts, get_settings().workflow)
     debug["workflow"] = {
@@ -426,6 +547,17 @@ async def prepare_outcome(llm: LLMService, context: Context) -> Outcome:
     return outcome
 
 
+async def _already_answered(
+    llm: LLMService, context: Context, analysis: Analysis, debug: dict[str, Any]
+) -> Outcome:
+    """She already got an answer to the messages that waited: thanks, and no inquiry. The
+    collection state stays as it is."""
+    debug["decision"] = "already_answered"
+    text = await _word(llm, context, analysis, "answer_already_answered", {}, debug)
+    message = OutgoingText(text) if text else OutgoingText("", TemplateKey.ALREADY_ANSWERED)
+    return Outcome(messages=[message], debug=debug, failure=_failure_in(debug))
+
+
 def _follow_up_fields(pending: PendingHandoff, analysis: Analysis) -> dict[str, Any]:
     return handoff_fields(pending.type, given_details(analysis, analysis.customer_name))
 
@@ -447,8 +579,8 @@ async def _follow_up(
     fixed handled_ack message."""
     debug["decision"] = "follow_up"
     follow_up = FollowUp(pending.inquiry_id, _follow_up_fields(pending, analysis))
-    inquiry = pending.type.value.replace("_", " ")
-    text = await _word(llm, context, analysis, "answer_handoff", {"inquiry": inquiry}, debug)
+    values = {"inquiry": pending.type.value.replace("_", " "), "when": _when(context)}
+    text = await _word(llm, context, analysis, "answer_handoff", values, debug)
     message = OutgoingText(text) if text else OutgoingText("", TemplateKey.HANDLED_ACK)
     return Outcome(messages=[message], follow_up=follow_up, debug=debug, failure=_failure_in(debug))
 
@@ -472,7 +604,8 @@ async def _word(
     combined = Prompt(f"{prompt.name}+{part.name}", prompt.text, f"{prompt.version}+{part.version}")
     debug["prompts"][combined.name] = combined.version
     section = part.render(**values)
-    sources = _sources(context)
+    # The secretary's return time may be said only where the prompt gives it.
+    sources = _sources(context, context.secretary_returns if "when" in values else None)
     correction = ""
     for _ in range(2):
         system = combined.render(
@@ -575,7 +708,7 @@ async def _handoff(
             recorded = OutgoingText("", TemplateKey.HANDOFF_RECORDED, {"summary": summary})
             outcome.messages.insert(0, recorded)
     reason = REASON_DESCRIPTIONS.get(plan.reason, "a request for the secretary")
-    values = {"reason": reason, "recorded": summary or "(none)"}
+    values = {"reason": reason, "recorded": summary or "(none)", "when": _when(context)}
     text = await _word(llm, context, analysis, "answer_handoff_notice", values, debug)
     if text:
         outcome.messages = [OutgoingText(text)]
@@ -624,11 +757,18 @@ async def _record(
     return Outcome(messages=messages, debug=debug, awaiting_human=True, failure=_failure_in(debug))
 
 
-def _sources(context: Context) -> ApprovedSources:
+def _when(context: Context) -> str:
+    return context.secretary_returns or "unknown"
+
+
+def _sources(context: Context, secretary_returns: str | None = None) -> ApprovedSources:
     settings = get_settings()
+    extra = [secretary_returns] if secretary_returns else []
     return ApprovedSources(
         knowledge="\n".join(
-            [settings.business_name] + [f"{d.title}\n{d.content}" for d in context.knowledge]
+            [settings.business_name]
+            + [f"{d.title}\n{d.content}" for d in context.knowledge]
+            + extra
         ),
         customer_text="\n".join(context.customer_texts),
         customer_phone=context.customer_phone,
@@ -863,6 +1003,15 @@ def _escape(text: str) -> str:
 def _conversation_block(context: Context) -> str:
     history = "\n".join(f"{ROLE_NAMES[role]}: {_escape(text)}" for role, text in context.history)
     current = "\n".join(_escape(text) for text in context.current)
+    if context.before_check:
+        earlier = "\n".join(_escape(t) for t in context.current[: context.before_check])
+        reply = "\n".join(_escape(t) for t in context.current[context.before_check :])
+        current = (
+            "(written earlier, while no one answered)\n"
+            f"{earlier}\n"
+            "(her reply after the assistant asked whether she already got an answer)\n"
+            f"{reply}"
+        )
     return (
         f"<collection_state>\n{_state_block(context.state)}\n</collection_state>\n\n"
         f"<conversation_history>\n{history}\n</conversation_history>\n\n"
@@ -1024,8 +1173,13 @@ async def _bot_message(
 ) -> Message:
     """The parts of one reply (the greeting, a fixed message, the model's text) go to the
     customer as one message."""
+    when = None
+    if any(out.template in WITH_RETURN_TIME for out in parts):
+        when = await return_time(db, await db.scalar(select(func.now())))
     texts = [
-        out.text if out.template is None else await render(db, out.template, out.values)
+        out.text
+        if out.template is None
+        else await render_with_return_time(db, out.template, out.values, when)
         for out in parts
     ]
     text = "\n\n".join(t.strip() for t in texts if t.strip())

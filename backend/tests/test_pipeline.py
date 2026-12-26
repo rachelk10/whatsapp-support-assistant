@@ -21,7 +21,7 @@ from app.models.enums import (
 from app.pipeline.decide import Outcome, OutgoingText
 from app.pipeline.processor import Claim, process_next, reset_stuck, write_outcome
 from app.pipeline.schemas import Analysis, Answer, Intent
-from app.templates import TemplateKey, render
+from app.templates import TemplateKey, render_with_return_time, return_time
 from tests.fakes import analysis, answer
 
 pytestmark = pytest.mark.usefixtures("no_debounce")
@@ -108,7 +108,9 @@ async def inquiries(db) -> list[Inquiry]:
 
 
 async def template(db, key: TemplateKey) -> str:
-    return await render(db, key)
+    """The wording the bot sends now, with the secretary's return time where it has one."""
+    when = await return_time(db, await db.scalar(select(func.now())))
+    return await render_with_return_time(db, key, {}, when)
 
 
 async def test_a_price_in_the_knowledge_base_is_answered(db, llm, fake, customer, prices):

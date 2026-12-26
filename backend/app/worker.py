@@ -1,5 +1,6 @@
 """Worker process: processes incoming messages, sends outgoing messages and email alerts,
-and scans timers (bot state changes, stuck messages, idle collections, the daily summary).
+and scans timers (bot state changes, stuck messages, idle collections, human handling
+after a quiet week, the daily summary).
 
 One process in the first version. No queue or scheduler: it polls the database.
 """
@@ -15,6 +16,7 @@ from app.bot_hours import current_period
 from app.config import get_settings
 from app.db.session import get_engine, get_sessionmaker
 from app.health import record_heartbeat
+from app.inbox import release_idle_handling
 from app.llm.service import LLMService, get_provider
 from app.logging import setup_logging
 from app.mailer import get_email_sender
@@ -85,6 +87,12 @@ async def _scan_timers() -> None:
         partial = await create_idle_partials(db)
     if partial:
         logger.info("partial inquiries saved after idle time", extra={"fields": {"count": partial}})
+    async with get_sessionmaker()() as db:
+        released = await release_idle_handling(db)
+    if released:
+        logger.info(
+            "human handling ended after a quiet week", extra={"fields": {"count": released}}
+        )
     async with get_sessionmaker()() as db:
         if await schedule_daily_summary(db):
             logger.info("daily summary queued")

@@ -19,6 +19,7 @@ Choose `intent`, the main intent of the latest customer messages:
 - `cancel_request`: cancels a request she made earlier in this conversation.
 - `greeting_or_offtopic`: a greeting, a thank you, or a topic unrelated to the business.
 - `unclear`: the message cannot be understood.
+- `already_answered`: only when <customer_messages> holds messages she wrote earlier, while no one answered, and her reply after the assistant asked whether she already got an answer, and that reply says she did, or that she no longer needs anything. If her reply asks for something, choose the intent of what she asks, taking her earlier messages into account.
 
 When the bot is collecting details and her messages answer its question, add details, or say she does not know, `intent` is the intent of that request (`purchase`, `upgrade_or_recolor` or `styling`), even for a short answer such as a color. When she changes a detail she gave before, use `correction`. When she asks to cancel the request, use `cancel_request`. A question in the middle, such as about opening hours or a price, keeps its own intent.
 

@@ -6,6 +6,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import func, select, update
 
+from app.bot_hours import BOT_PERIOD
+from app.bot_settings import put_bot_setting
 from app.config import get_settings
 from app.db.session import get_sessionmaker
 from app.inbox import (
@@ -314,14 +316,29 @@ async def test_the_bot_stays_silent_in_human_handling_after_one_ack(db, llm, fak
     statuses = [(m.processing_status, m.extra["skip_reason"]) for m in await inbound(db)]
     assert statuses == [(ProcessingStatus.SKIPPED, "human_handling")] * 3
 
-    # "Return to bot" and a new takeover: she is told once again.
+    # "Return to bot" and a new takeover in the same bot period: not told again.
     conversation = await conversation_of(db)
     await set_human_handling(db, conversation, False)
     conversation = await conversation_of(db)
     await set_human_handling(db, conversation, True)
     await say(cid, "שוב אני")
     await run(llm)
+    assert len(await bot_texts(db)) == 1
+
+    # The next time the bot is active, she is told once again.
+    await new_bot_period(db)
+    await say(cid, "ועוד פעם")
+    await run(llm)
+    await say(cid, "הלו?")
+    await run(llm)
     assert len(await bot_texts(db)) == 2
+
+
+async def new_bot_period(db) -> None:
+    """As if the secretary's hours ended and the bot became active again just now."""
+    now = await db.scalar(select(func.now()))
+    await put_bot_setting(db, BOT_PERIOD, {"mode": "active", "since": now.isoformat()})
+    await db.commit()
 
 
 # --- After a handoff by the bot, before the secretary takes over ---

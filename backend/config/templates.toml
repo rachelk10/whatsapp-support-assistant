@@ -24,17 +24,22 @@ no_information = "אין לי מידע מאושר בנושא הזה. העברת�
 # The model failed or the monthly cost cap was reached.
 llm_failure = "נתקלתי בבעיה. העברתי את הפנייה למזכירה, והיא תחזור אלייך."
 
-# A regular handoff to the secretary.
-escalation = "העברתי את הפנייה למזכירה, והיא תחזור אלייך."
+# A regular handoff to the secretary. {when}: when she is back at work, such as "מחר ב-9:00"
+# (when_* below). The _general wording is sent when that is not known.
+escalation = "העברתי את הפנייה למזכירה. היא חוזרת לעבודה {when} ותחזור אלייך."
+escalation_general = "העברתי את הפנייה למזכירה, והיא תחזור אלייך."
 
 # An urgent handoff: a complaint, a refund, or a request for a representative.
-escalation_urgent = "אני מצטער שנתקלת בזה. העברתי את הפנייה לטיפול ישיר של המזכירה, והיא תחזור אלייך בהקדם."
+escalation_urgent = "אני מצטער שנתקלת בזה. העברתי את הפנייה לטיפול ישיר של המזכירה. היא חוזרת לעבודה {when}, והפנייה שלך תהיה בראש הרשימה."
+escalation_urgent_general = "אני מצטער שנתקלת בזה. העברתי את הפנייה לטיפול ישיר של המזכירה, והיא תחזור אלייך בהקדם."
 
 # Opens a handoff message when details were recorded, for example in a complaint.
 handoff_recorded = "רשמתי את הפרטים:\n{summary}"
 
-# The customer writes in a conversation the secretary is handling. Sent once.
-handled_ack = "הפנייה שלך אצל המזכירה והיא תחזור אלייך בשעות הפעילות."
+# The customer writes in a conversation the secretary is handling. Sent once in each period
+# the bot is active.
+handled_ack = "הפנייה שלך אצל המזכירה. היא חוזרת לעבודה {when} ותטפל בה."
+handled_ack_general = "הפנייה שלך אצל המזכירה והיא תחזור אלייך בשעות הפעילות."
 
 # An inquiry was created from the collected details. {summary} is built from the recorded
 # fields, one per line.
@@ -54,3 +59,20 @@ cancel_confirmation = "בסדר, ביטלתי את הבקשה. אם תרצי, א
 
 # Asking for a detail when the model gave no usable wording. {field} is its Hebrew name.
 ask_detail = "כדי שהמזכירה תוכל לטפל בבקשה, אשמח לדעת: {field}"
+
+# Messages that waited while the secretary was available or on a closed day: before
+# answering, the bot asks once whether she already got an answer. It replaces the greeting,
+# so it also says that the conversation is saved (decision 10 of the build document).
+after_hours_check = "שלום, כאן העוזר האוטומטי של {business_name}. ראיתי שכתבת מוקדם יותר. האם קיבלת מענה? אם לא, אשמח לעזור או להעביר את הבקשה למזכירה. השיחה נשמרת כדי שנוכל לטפל בפנייה שלך."
+
+# Her answer to after_hours_check: she already got an answer. A fallback of the model's
+# wording.
+already_answered = "מעולה, תודה שעדכנת. אם תצטרכי עוד משהו, אני כאן."
+
+# When the secretary is back at work, for {when}. {time} such as 9:00, {day} from
+# weekday_names.
+when_today = "היום ב-{time}"
+when_tomorrow = "מחר ב-{time}"
+when_weekday = "ביום {day} ב-{time}"
+# From Sunday to Saturday. Not a template.
+weekday_names = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"]

@@ -51,6 +51,10 @@ rate_limit_per_hour = 30
 rate_limit_per_day = 150
 # A customer message after this long without messages opens a new conversation.
 inactive_days = 7
+# A message that waited while the bot was not active and is older than this when the bot
+# becomes active (counted from the end of a closed day) gets no answer: it becomes an
+# out_of_scope inquiry for the secretary.
+backlog_max_age_hours = 24
 
 [workflow]
 # Collection with no customer message for this long becomes a partial inquiry.

@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.bot_hours import bot_status
 from app.config import get_settings
 from app.models import Conversation, Customer, Message
 from app.models.enums import (
@@ -20,6 +21,9 @@ from app.models.enums import (
     ProcessingStatus,
     SenderRole,
 )
+
+# Message metadata key: the bot's mode (app.bot_hours.BotMode) when the message arrived.
+RECEIVED_MODE = "received_mode"
 
 
 async def active_conversation(db: AsyncSession, customer: Customer) -> Conversation:
@@ -64,6 +68,9 @@ async def receive_customer_message(
 ) -> Message | None:
     """Save before anything else. A message already saved returns None and is not processed."""
     conversation = await active_conversation(db, customer)
+    # Whether the bot was active when it arrived. A message that waited while the secretary
+    # was available or on a closed day gets after_hours_check first (app.pipeline.processor).
+    status = await bot_status(db, await db.scalar(select(func.now())))
     message_id = await db.scalar(
         insert(Message)
         .values(
@@ -74,6 +81,7 @@ async def receive_customer_message(
             text=text,
             external_message_id=external_message_id,
             processing_status=ProcessingStatus.PENDING,
+            extra={RECEIVED_MODE: status.mode.value},
         )
         .on_conflict_do_nothing(index_elements=[Message.external_message_id])
         .returning(Message.id)
@@ -120,10 +128,39 @@ async def set_human_handling(db: AsyncSession, conversation: Conversation, on: b
     conversation.pending_handoff_inquiry_id = None
     if not on:
         conversation.awaiting_human = False
-        # The next time the secretary takes it over, handled_ack is sent once again.
-        conversation.last_handoff_ack_at = None
     conversation.version += 1
     await db.commit()
+
+
+async def release_idle_handling(db: AsyncSession) -> int:
+    """Human handling ends after inactive_days without a message in the conversation. Runs
+    in the timer scan."""
+    days = timedelta(days=get_settings().pipeline.inactive_days)
+    recent = (
+        select(Message.id)
+        .where(
+            Message.conversation_id == Conversation.id,
+            Message.created_at > func.now() - days,
+        )
+        .exists()
+    )
+    result = await db.execute(
+        update(Conversation)
+        .where(
+            Conversation.human_handling.is_(True),
+            Conversation.created_at < func.now() - days,
+            ~recent,
+        )
+        .values(
+            human_handling=False,
+            awaiting_human=False,
+            pending_handoff_inquiry_id=None,
+            version=Conversation.version + 1,
+        )
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return result.rowcount
 
 
 async def close_conversation(db: AsyncSession, conversation: Conversation) -> None:

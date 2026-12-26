@@ -34,7 +34,7 @@ ISRAEL = ZoneInfo("Asia/Jerusalem")
 # bot_settings keys.
 SECRETARY_OFF_DATE = "secretary_off_date"
 BOT_PERIOD = "bot_period"
-LAST_CLOSURE_END = "last_closure_end"
+LAST_CLOSURE = "last_closure"
 MOCK_OFFSET = "mock_clock_offset_seconds"
 
 
@@ -92,7 +92,8 @@ def exception_span(exception: ScheduleException) -> Span:
 
 
 def decide(schedule: Schedule, local: datetime) -> BotStatus:
-    """The bot's state at a moment in Israel time. No database: the rules alone."""
+    """The bot's state at a moment in Israel time (aware, or naive wall-clock time). No
+    database: the rules alone."""
     wall = local.replace(tzinfo=None)
     modes = {span.mode for span in schedule.exceptions if span.start <= wall < span.end}
     if ScheduleExceptionMode.CLOSED in modes:
@@ -144,6 +145,63 @@ async def is_bot_active(db: AsyncSession, now: datetime) -> bool:
     return (await bot_status(db, now)).active
 
 
+def first_available(schedule: Schedule, wall: datetime, days: int) -> datetime | None:
+    """The first wall-clock moment from `wall` on, within `days`, at which the secretary is
+    available. She can only become available where a rule changes: a work range starts, an
+    exception ends, or a day ends (the manual switch)."""
+    horizon = wall + timedelta(days=days)
+    candidates = {wall, *(span.end for span in schedule.exceptions)}
+    for offset in range(days + 1):
+        day = wall.date() + timedelta(days=offset)
+        candidates.add(datetime.combine(day, time()))
+        candidates.update(
+            datetime.combine(day, start)
+            for weekday, start, _ in schedule.work_hours
+            if weekday == day.weekday()
+        )
+    for moment in sorted(c for c in candidates if wall <= c <= horizon):
+        if decide(schedule, moment).mode == BotMode.SECRETARY_AVAILABLE:
+            return moment
+    return None
+
+
+async def next_secretary_time(db: AsyncSession, now: datetime, days: int) -> datetime | None:
+    """When the secretary is next available, in Israel time, if within `days`. For telling
+    the customer roughly when she will get back to her."""
+    local = (await hours_clock(db, now)).astimezone(ISRAEL)
+    schedule = await load_schedule(
+        db, local.date() - timedelta(days=1), local.date() + timedelta(days=days + 1)
+    )
+    moment = first_available(schedule, local.replace(tzinfo=None, second=0, microsecond=0), days)
+    return None if moment is None else moment.replace(tzinfo=ISRAEL)
+
+
+def has_work_time(schedule: Schedule, day: date) -> bool:
+    """Whether the secretary works at some moment of the day: one of its work ranges is not
+    covered entirely by exceptions. The manual switch does not count: it is set on the day."""
+    spans = sorted((s.start, s.end) for s in schedule.exceptions)
+    for weekday, start, end in schedule.work_hours:
+        if weekday != day.weekday():
+            continue
+        cursor, stop = datetime.combine(day, start), datetime.combine(day, end)
+        for span_start, span_end in spans:
+            if span_start > cursor:
+                break
+            cursor = max(cursor, span_end)
+        if cursor < stop:
+            return True
+    return False
+
+
+async def is_working_day(db: AsyncSession, day: date) -> bool:
+    """A day on which the secretary works, for the daily summary. Until work hours are set,
+    every day is."""
+    schedule = await load_schedule(db, day - timedelta(days=1), day)
+    if not schedule.work_hours:
+        return True
+    return has_work_time(schedule, day)
+
+
 async def set_secretary_off_today(
     db: AsyncSession, on: bool, now: datetime, user_id: int | None = None
 ) -> None:
@@ -169,7 +227,8 @@ async def current_period(db: AsyncSession, now: datetime) -> BotPeriod:
     if stored is not None and stored["mode"] == status.mode:
         return BotPeriod(status.mode, datetime.fromisoformat(stored["since"]))
     if stored is not None and stored["mode"] == BotMode.CLOSED:
-        await put_bot_setting(db, LAST_CLOSURE_END, now.isoformat())
+        closure = {"start": stored["since"], "end": now.isoformat()}
+        await put_bot_setting(db, LAST_CLOSURE, closure)
     await put_bot_setting(db, BOT_PERIOD, {"mode": status.mode.value, "since": now.isoformat()})
     logger.info(
         "bot state changed",
@@ -178,6 +237,9 @@ async def current_period(db: AsyncSession, now: datetime) -> BotPeriod:
     return BotPeriod(status.mode, now)
 
 
-async def last_closure_end(db: AsyncSession) -> datetime | None:
-    value = await bot_setting(db, LAST_CLOSURE_END, None)
-    return datetime.fromisoformat(value) if value else None
+async def last_closure(db: AsyncSession) -> tuple[datetime, datetime] | None:
+    """When the last closed period started and ended (real time, as noticed)."""
+    value = await bot_setting(db, LAST_CLOSURE, None)
+    if not value:
+        return None
+    return datetime.fromisoformat(value["start"]), datetime.fromisoformat(value["end"])

@@ -16,7 +16,7 @@ from app.bot_hours import (
     exception_span,
     hours_clock,
     is_bot_active,
-    last_closure_end,
+    last_closure,
     set_secretary_off_today,
 )
 from app.bot_settings import put_bot_setting
@@ -193,9 +193,9 @@ async def test_the_end_of_a_closure_is_recorded(db, week):
     await db.commit()
     await current_period(db, at(8, 15))
     await current_period(db, at(8, 16, 1))
-    assert await last_closure_end(db) is None
+    assert await last_closure(db) is None
     await current_period(db, at(9, 17, 31))
-    assert await last_closure_end(db) == at(9, 17, 31)
+    assert await last_closure(db) == (at(8, 16, 1), at(9, 17, 31))
 
 
 async def test_mock_time_moves_only_outside_production(db, week, monkeypatch):

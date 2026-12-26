@@ -6,6 +6,7 @@ The server has passed her inquiry to the secretary: {{reason}}. Your message tel
 - These are the details the server recorded, if any. You may mention them briefly, in her words, and no others:
 {{recorded}}
 - Do not answer anything else and do not ask questions.
+- When the secretary is next at work: {{when}}. You may say so in these exact words, as a fact about her working hours, never as a promise of when she will answer. If it says unknown, do not mention any time.
 
 Set `found_in_knowledge` to true and leave `knowledge_ids` empty.
 

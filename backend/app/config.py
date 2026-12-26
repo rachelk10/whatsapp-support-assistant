@@ -61,6 +61,8 @@ class PipelineSettings(BaseModel):
     rate_limit_per_hour: int = Field(gt=0)
     rate_limit_per_day: int = Field(gt=0)
     inactive_days: int = Field(gt=0)
+    # A message that waited longer (counted from the end of a closure) is not answered.
+    backlog_max_age_hours: float = Field(gt=0)
 
 
 class WorkflowSettings(BaseModel):

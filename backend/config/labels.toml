@@ -80,6 +80,7 @@ general_question = "שאלה כללית"
 recorded = "נרשם"
 missing = "חסר"
 reason = "סיבת ההעברה"
+too_old = "ההודעות חיכו יותר מ-{hours} שעות בלי מענה, והבוט לא ענה עליהן"
 
 # Inquiry types, for the secretary's summary and the emails.
 [types]
