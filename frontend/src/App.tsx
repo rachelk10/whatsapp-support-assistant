@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, ApiError, errorText, type Me } from "./api";
+import { NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { api, ApiError, errorText, staff, type Me } from "./api";
 import { CodeForm, LoginForm, MfaSetupForm } from "./auth";
+import { LabelsProvider, useLoad } from "./common";
+import { ConversationView, WaitingList } from "./conversations";
+import { InquiryDetails, InquiryList } from "./inquiries";
+import { Settings } from "./settings";
 import { TestChat } from "./testChat";
 
 export function App() {
@@ -33,8 +38,10 @@ export function App() {
     setMe(null);
   }
 
+  // The address stays as it is during login, so a link from an email opens its page after.
+  if (me?.state === "ok") return <Shell me={me} onLogout={() => void logout()} />;
   return (
-    <main className={me?.state === "ok" && me.role === "owner" ? "wide" : undefined}>
+    <main>
       {error && (
         <p className="error" role="alert">
           {error} <button onClick={() => void load()}>ניסיון נוסף</button>
@@ -46,18 +53,53 @@ export function App() {
         <CodeForm title="אימות דו-שלבי" submit={api.mfaVerify} onDone={setMe} />
       )}
       {me?.state === "mfa_setup_required" && <MfaSetupForm onDone={setMe} />}
-      {me?.state === "ok" && (
-        <section>
-          <h1>שלום, {me.name}</h1>
-          <p>{me.role === "owner" ? "בעלת העסק" : "מזכירה"}</p>
-        </section>
-      )}
-      {me?.state === "ok" && me.role === "owner" && <TestChat />}
       {me && (
         <button className="secondary" onClick={() => void logout()}>
           יציאה
         </button>
       )}
     </main>
+  );
+}
+
+const BOT_BADGE = {
+  active: "הבוט עונה",
+  secretary_available: "המזכירה זמינה",
+  closed: "סגור",
+};
+
+function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
+  const isOwner = me.role === "owner";
+  const { data: status } = useLoad(staff.botStatus);
+  return (
+    <LabelsProvider>
+      <header className="top">
+        <nav>
+          <NavLink to="/inquiries">פניות</NavLink>
+          <NavLink to="/waiting">ממתינות</NavLink>
+          <NavLink to="/settings">הגדרות</NavLink>
+          {isOwner && <NavLink to="/test-chat">צ'אט בדיקה</NavLink>}
+        </nav>
+        <div className="who">
+          {status && <span className={`badge bot-${status.mode}`}>{BOT_BADGE[status.mode]}</span>}
+          <span>{me.name}</span>
+          <button className="plain" onClick={onLogout}>
+            יציאה
+          </button>
+        </div>
+      </header>
+      <main className="wide">
+        <Routes>
+          <Route path="/" element={<Navigate to="/inquiries" replace />} />
+          <Route path="/inquiries" element={<InquiryList />} />
+          <Route path="/inquiries/:id" element={<InquiryDetails />} />
+          <Route path="/conversations/:id" element={<ConversationView />} />
+          <Route path="/waiting" element={<WaitingList />} />
+          <Route path="/settings" element={<Settings isOwner={isOwner} />} />
+          {isOwner && <Route path="/test-chat" element={<TestChat />} />}
+          <Route path="*" element={<Navigate to="/inquiries" replace />} />
+        </Routes>
+      </main>
+    </LabelsProvider>
   );
 }

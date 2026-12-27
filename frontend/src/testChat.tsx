@@ -5,6 +5,7 @@ import {
   testChat,
   type Chat,
   type ChatMessage,
+  type Clock,
   type TestCustomer,
 } from "./api";
 
@@ -81,6 +82,7 @@ export function TestChat() {
   return (
     <section className="test-chat">
       <h1>צ'אט בדיקה</h1>
+      <ClockControl />
       {error && (
         <p className="error" role="alert">
           {error}
@@ -265,6 +267,78 @@ function TextForm({
       <button type="submit" disabled={busy || !text.trim()}>
         {button}
       </button>
+    </form>
+  );
+}
+
+const MODE_TEXT: Record<Clock["bot_mode"], string> = {
+  active: "הבוט פעיל",
+  secretary_available: "המזכירה זמינה, הבוט לא עונה",
+  closed: "סגור, הבוט לא שולח",
+};
+
+/** Mock time for testing bot hours, exceptions and Shabbat. Only the hours rules see it. */
+function ClockControl() {
+  const [clock, setClock] = useState<Clock>();
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      setClock(await testChat.clock());
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const timer = setInterval(() => void load(), REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [load]);
+
+  async function set(now: string | null) {
+    try {
+      setClock(await testChat.setClock(now));
+      setError("");
+    } catch (e) {
+      setError(errorText(e));
+    }
+  }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (value) void set(value);
+  }
+
+  if (!clock) return error ? <p className="error">{error}</p> : null;
+  const shown = new Intl.DateTimeFormat("he-IL", {
+    timeZone: "Asia/Jerusalem",
+    weekday: "long",
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(clock.now));
+  return (
+    <form className="text-form clock" onSubmit={submit}>
+      <span>
+        {clock.mocked ? "זמן מדומה" : "שעון אמיתי"}: <strong>{shown}</strong> ·{" "}
+        {MODE_TEXT[clock.bot_mode]}
+      </span>
+      <label>
+        זמן לבדיקה (שעון ישראל)
+        <input type="datetime-local" value={value} onChange={(e) => setValue(e.target.value)} />
+      </label>
+      <button type="submit" disabled={!value}>
+        הזזת השעון
+      </button>
+      {clock.mocked && (
+        <button type="button" className="plain" onClick={() => void set(null)}>
+          חזרה לשעון האמיתי
+        </button>
+      )}
+      {error && <span className="error">{error}</span>}
     </form>
   );
 }
