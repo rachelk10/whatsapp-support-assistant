@@ -304,7 +304,8 @@ def handoff_summary(
     """Two to four lines for the secretary about an inquiry the bot did not collect,
     built from the structured fields only."""
     words = labels()
-    head = [words["types"].get(inquiry_type.value, inquiry_type.value)]
+    type_text = words["types"].get(inquiry_type.value, inquiry_type.value)
+    head = [type_text]
     name = fields.get(NAME) or customer_name
     if name:
         head.append(f"{_field_label(NAME)}: {_value_text(NAME, name)}")
@@ -314,7 +315,8 @@ def handoff_summary(
     lines = [" · ".join(head)]
     if reason is not None:
         reason_text = words["reasons"].get(reason.value, reason.value)
-        lines.append(f"{words['summary']['reason']}: {reason_text}")
+        if reason_text != type_text:
+            lines.append(f"{words['summary']['reason']}: {reason_text}")
     recorded = [
         f"{_field_label(n)}: {_value_text(n, fields[n])}"
         for n in HANDOFF_FIELDS.get(inquiry_type, ())

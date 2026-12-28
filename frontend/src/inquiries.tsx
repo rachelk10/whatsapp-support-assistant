@@ -209,7 +209,8 @@ export function InquiryDetails() {
         <dd>{inquiry.customer.phone ?? "—"}</dd>
         <dt>נוצרה</dt>
         <dd>{dateTime(inquiry.created_at)}</dd>
-        {inquiry.handoff_reason && (
+        {inquiry.handoff_reason &&
+          labels.reason(inquiry.handoff_reason) !== labels.type(inquiry.type) && (
           <>
             <dt>סיבת ההעברה</dt>
             <dd>{labels.reason(inquiry.handoff_reason)}</dd>

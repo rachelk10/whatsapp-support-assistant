@@ -7,6 +7,7 @@ for an inquiry that was rolled back.
 """
 
 import logging
+import re
 import tomllib
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -244,16 +245,26 @@ async def _urgent_email(db: AsyncSession, inquiry_id: int) -> Email:
     inquiry = await db.get(Inquiry, inquiry_id)
     assert inquiry is not None
     customer = await db.get(Customer, inquiry.customer_id)
+    type_text = names["types"].get(inquiry.type.value, inquiry.type.value)
+    reason = inquiry.handoff_reason
+    reason_text = names["reasons"].get(reason.value, reason.value) if reason else None
     values = {
-        "type": names["types"].get(inquiry.type.value, inquiry.type.value),
-        "reason": names["reasons"].get(
-            inquiry.handoff_reason.value if inquiry.handoff_reason else "", "-"
+        "type": type_text,
+        # The reason only when it adds something: for a complaint it is the type again.
+        "reason_line": (
+            _fill(words["urgent"]["reason_line"], reason=reason_text)
+            if reason_text and reason_text != type_text
+            else ""
         ),
         "customer": _customer_name(customer, words),
+        # What the bot recorded, built from the structured fields. The first summary line
+        # repeats the type and the name, which the email already gives.
+        "details": "\n".join((inquiry.summary or "").splitlines()[1:]),
         "link": _link(f"/inquiries/{inquiry.id}"),
     }
+    body = _fill(words["urgent"]["body"], **values)
     return Email(
-        _fill(words["urgent"]["subject"], **values), _fill(words["urgent"]["body"], **values)
+        _fill(words["urgent"]["subject"], **values), re.sub(r"\n{3,}", "\n\n", body).strip()
     )
 
 

@@ -1,6 +1,7 @@
 # Wording of the staff emails. Hebrew, plain text.
-# They hold no message content and no details beyond the customer's name and the subject:
-# the secretary opens the link to read the rest.
+# The urgent alert holds the customer's name, the subject and what the bot recorded in the
+# inquiry (built from the structured fields). The daily summary holds names and subjects only.
+# The secretary opens the link to read the conversation.
 
 [urgent]
 subject = "פנייה דחופה: {type}"
@@ -8,9 +9,13 @@ body = """התקבלה פנייה דחופה.
 
 לקוחה: {customer}
 סוג הפנייה: {type}
-סיבה: {reason}
+{reason_line}
+
+{details}
 
 לפנייה: {link}"""
+# Left out when the reason is the same as the type.
+reason_line = "סיבה: {reason}"
 
 [failure]
 subject = "תקלה במערכת הבוט: {failure}"

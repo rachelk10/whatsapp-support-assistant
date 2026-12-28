@@ -139,7 +139,6 @@ async def test_a_complaint_goes_out_immediately_with_an_alert(db, llm, fake, cid
     assert inquiry.missing_fields == []
     assert inquiry.summary.splitlines() == [
         "תלונה · שם: דנה",
-        "סיבת ההעברה: תלונה",
         "נרשם: מה קרה: הפאה הגיעה עם קשרים; מתי: אתמול",
     ]
     (text,) = await bot_texts(db)
@@ -153,9 +152,13 @@ async def test_a_complaint_goes_out_immediately_with_an_alert(db, llm, fake, cid
     ((to, subject, body),) = mail.sent
     assert to == "secretary@example.com"
     assert subject == "פנייה דחופה: תלונה"
-    assert "לקוחה: דנה" in body and f"/inquiries/{inquiry_id}" in body
-    # The name and the subject only: nothing the customer wrote.
-    assert "קשרים" not in body and "אתמול" not in body
+    assert body == (
+        "התקבלה פנייה דחופה.\n\n"
+        "לקוחה: דנה\n"
+        "סוג הפנייה: תלונה\n\n"
+        "נרשם: מה קרה: הפאה הגיעה עם קשרים; מתי: אתמול\n\n"
+        f"לפנייה: http://localhost:8080/inquiries/{inquiry_id}"
+    )
     assert (await notifications(db))[0].status == NotificationStatus.SENT
     assert (await db.get(Customer, cid)).display_name == "דנה"
 
@@ -209,6 +212,11 @@ async def test_a_request_for_a_representative_is_urgent_without_an_apology(
     (inquiry,) = await inquiries(db)
     assert inquiry.priority == InquiryPriority.URGENT
     assert [n.kind for n in await notifications(db)] == [NotificationKind.URGENT_INQUIRY]
+    # A reason that is not the type is given, and nothing recorded leaves no empty block.
+    await deliver(mail)
+    ((_, _, body),) = mail.sent
+    assert "סוג הפנייה: בקשה לדבר עם נציגה\nסיבה: " in body
+    assert "\n\n\n" not in body
 
 
 async def test_a_normal_handoff_sends_no_immediate_alert(db, llm, fake, cid):

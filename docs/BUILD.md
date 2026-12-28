@@ -253,7 +253,7 @@ Handoff to the secretary is a regular outcome of a conversation, not a failure. 
 
 **Alerts.**
 
-- An immediate email alert for an inquiry with priority `urgent`, with a direct link to the inquiry in the interface. No sensitive content beyond the name and the subject.
+- An immediate email alert for an inquiry with priority `urgent`, with a direct link to the inquiry in the interface. It holds the name, the subject and what the bot recorded in the inquiry (the structured fields, as in the inquiry summary), and nothing else from the conversation. *(Changed 2026-12-28 at the developer's request; it used to be the name and the subject only.)*
 - A daily summary email, once a day at a time set in `BotSettings`, with all new inquiries, partial inquiries and conversations waiting for an answer. Its sending is recorded in `last_summary_date`, so a server restart does not send it twice. When there is nothing to report, a short email says so. Until stage 5 it is sent every day, including Shabbat; from stage 5 on working days only.
 - A failure alert to the system administrator: a message that failed 3 attempts, a failed send, or an LLM provider that does not respond. At most one alert for the same failure per hour.
 - There are no SLA timers, no automatic "we received your message" and no automatic escalation. The "waiting conversations" list in the interface is sorted by how long the customer has been waiting.
