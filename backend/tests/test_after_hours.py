@@ -17,8 +17,13 @@ from app.bot_hours import (
 )
 from app.bot_settings import put_bot_setting
 from app.config import get_settings
-from app.inbox import RECEIVED_MODE, release_idle_handling, set_human_handling
-from app.models import Conversation, Message, Notification, ScheduleException, WorkHours
+from app.inbox import (
+    RECEIVED_MODE,
+    record_secretary_message,
+    release_idle_handling,
+    set_human_handling,
+)
+from app.models import Conversation, Customer, Message, Notification, ScheduleException, WorkHours
 from app.models.enums import (
     HandoffReason,
     InquiryType,
@@ -32,7 +37,7 @@ from app.pipeline.schemas import Analysis, Answer, Intent
 from app.templates import TemplateKey, return_time
 from tests import test_handoff, test_pipeline
 from tests.fakes import analysis, answer
-from tests.test_handoff import deliver, israel, notifications
+from tests.test_handoff import deliver, israel, new_bot_period, notifications
 from tests.test_pipeline import (
     bot_texts,
     conversation_of,
@@ -183,8 +188,29 @@ async def test_a_closed_day_is_not_counted_in_the_age(db, llm, fake, customer):
 
 
 async def test_in_human_handling_she_gets_handled_ack_and_no_check(db, llm, fake, customer):
+    customer_id = customer.id
     await waiting(db, customer, "שלום", hours_ago=1)
+    await record_secretary_message(db, await conversation_of(db), "היי, כאן המזכירה")
+    await send(await db.get(Customer, customer_id), "עוד שאלה")
+    await run(llm)
+    assert await bot_texts(db) == [await template(db, TemplateKey.HANDLED_ACK)]
+
+
+async def test_no_handled_ack_in_the_period_she_pressed_im_handling_it(db, llm, fake, customer):
+    # The secretary pressed "I'm handling it": the customer is not told that the secretary
+    # will get back to her, neither for what she wrote before nor after the press.
+    customer_id = customer.id
+    await send(customer, "שלום")
     await set_human_handling(db, await conversation_of(db), True)
+    await run(llm)
+    await send(await db.get(Customer, customer_id), "עוד שאלה")
+    await run(llm)
+    assert await bot_texts(db) == []
+    assert fake.calls == []
+
+    # The next time the bot is active, she is told once.
+    await new_bot_period(db)
+    await send(await db.get(Customer, customer_id), "הלו?")
     await run(llm)
     assert await bot_texts(db) == [await template(db, TemplateKey.HANDLED_ACK)]
 
@@ -266,8 +292,11 @@ async def test_the_return_time_in_words(db, week, moment, words):
 
 async def test_handled_ack_says_when_the_secretary_is_back(db, llm, fake, customer, week):
     await mock_clock(db, wall(3, 20))
+    customer_id = customer.id
     await send(customer, "שלום")
-    await set_human_handling(db, await conversation_of(db), True)
+    await record_secretary_message(db, await conversation_of(db), "היי, כאן המזכירה")
+    await run(llm)
+    await send(await db.get(Customer, customer_id), "עוד שאלה")
     await run(llm)
     expected = "הפנייה שלך אצל המזכירה. היא חוזרת לעבודה מחר ב-9:00 ותטפל בה."
     assert await bot_texts(db) == [expected]

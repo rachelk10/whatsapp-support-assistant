@@ -10,7 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.bot_hours import bot_status
+from app.bot_hours import bot_status, current_period
 from app.config import get_settings
 from app.models import Conversation, Customer, Message
 from app.models.enums import (
@@ -24,6 +24,8 @@ from app.models.enums import (
 
 # Message metadata key: the bot's mode (app.bot_hours.BotMode) when the message arrived.
 RECEIVED_MODE = "received_mode"
+# Message metadata key: the secretary pressed "I'm handling it" after this message arrived.
+SEEN_BY_SECRETARY = "seen_by_secretary"
 
 
 async def active_conversation(db: AsyncSession, customer: Customer) -> Conversation:
@@ -126,7 +128,26 @@ async def set_human_handling(db: AsyncSession, conversation: Conversation, on: b
     """ "I'm handling it" and "return to bot"."""
     conversation.human_handling = on
     conversation.pending_handoff_inquiry_id = None
-    if not on:
+    if on:
+        # Like a reply from her: what the customer wrote before the press does not get
+        # handled_ack ("she will get back to you") while the secretary is handling it.
+        unprocessed = await db.scalars(
+            select(Message).where(
+                Message.conversation_id == conversation.id,
+                Message.sender_role == SenderRole.CUSTOMER,
+                Message.processing_status.in_(
+                    (ProcessingStatus.PENDING, ProcessingStatus.PROCESSING)
+                ),
+            )
+        )
+        for message in unprocessed:
+            message.extra = {**message.extra, SEEN_BY_SECRETARY: True}
+        # Nor what she writes after it in this bot period: the secretary is on it. The
+        # period is recorded first, so that the press falls inside it.
+        now = await db.scalar(select(func.now()))
+        await current_period(db, now)
+        conversation.last_handoff_ack_at = now
+    else:
         conversation.awaiting_human = False
     conversation.version += 1
     await db.commit()

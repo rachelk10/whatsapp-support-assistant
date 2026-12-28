@@ -449,9 +449,13 @@ async def test_once_the_secretary_takes_over_the_bot_is_silent(db, llm, fake, ci
         await say(cid, text)
         await run(llm)
     assert len(fake.calls) == calls
-    # One acknowledgement for the two messages, and the model is not called.
     texts = await bot_texts(db)
-    assert texts[1:] == [await template(db, TemplateKey.HANDLED_ACK)]
+    if takeover == "writes":
+        # One acknowledgement for the two messages, and the model is not called.
+        assert texts[1:] == [await template(db, TemplateKey.HANDLED_ACK)]
+    else:
+        # She pressed "I'm handling it": nothing in this bot period.
+        assert texts[1:] == []
 
 
 async def test_a_reply_after_the_handoff_is_cancelled_if_she_takes_over_meanwhile(

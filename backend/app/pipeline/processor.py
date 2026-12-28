@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.answer_checks import ApprovedSources, Violation, check_answer
 from app.bot_hours import BotMode, BotPeriod, current_period, is_bot_active, last_closure
 from app.config import get_settings
-from app.inbox import RECEIVED_MODE
+from app.inbox import RECEIVED_MODE, SEEN_BY_SECRETARY
 from app.knowledge import load_knowledge
 from app.llm.service import LLMFailed, LLMService
 from app.logging import correlation_id
@@ -314,7 +314,8 @@ async def _needs_handled_ack(
     db: AsyncSession, conversation: Conversation, messages: list[Message], period: BotPeriod
 ) -> bool:
     """Once in each period the bot is active, and not when the secretary already answered
-    after her messages."""
+    after her messages or pressed "I'm handling it" after them."""
+    messages = [m for m in messages if not m.extra.get(SEEN_BY_SECRETARY)]
     if not messages:
         return False
     acked = conversation.last_handoff_ack_at
