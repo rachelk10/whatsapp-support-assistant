@@ -167,8 +167,8 @@ async def test_a_complaint_without_details_records_what_is_missing(db, llm, fake
     await complain(cid, fake, fields={})
     await run(llm)
     (inquiry,) = await inquiries(db)
-    assert inquiry.missing_fields == ["issue_description", "issue_time"]
-    assert inquiry.summary.splitlines()[-1] == "חסר: מה קרה, מתי"
+    assert inquiry.missing_fields == ["issue_description"]
+    assert inquiry.summary.splitlines()[-1] == "חסר: מה קרה"
     assert await bot_texts(db) == [await template(db, TemplateKey.ESCALATION_URGENT)]
 
 

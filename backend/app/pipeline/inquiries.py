@@ -99,8 +99,10 @@ HANDOFF_FIELDS: dict[InquiryType, tuple[str, ...]] = {
     InquiryType.COMPLAINT: ("issue_description", "issue_time", "order_reference"),
     InquiryType.REFUND_WARRANTY: ("order_reference", "issue_description"),
 }
+# Listed as missing when not given. When it happened is kept if she says it, but its absence
+# is not worth a line for the secretary.
 HANDOFF_EXPECTED: dict[InquiryType, tuple[str, ...]] = {
-    InquiryType.COMPLAINT: ("issue_description", "issue_time"),
+    InquiryType.COMPLAINT: ("issue_description",),
     InquiryType.REFUND_WARRANTY: ("order_reference", "issue_description"),
 }
 
