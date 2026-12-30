@@ -116,16 +116,10 @@ def handoff_fields(inquiry_type: InquiryType, given: dict[str, Any]) -> dict[str
 
 
 def merge_handoff_fields(old: dict[str, Any], new: dict[str, Any]) -> dict[str, Any]:
-    """Details she adds after the handoff. A new text detail is added to the one recorded,
-    so that nothing she said is lost; her name and whom it is for are replaced."""
-    merged = dict(old)
-    for name, value in new.items():
-        before = merged.get(name)
-        if not before or name in (NAME, CONTACT_FOR):
-            merged[name] = value
-        elif str(value) not in str(before):
-            merged[name] = f"{before}; {value}"
-    return merged
+    """Details she adds after the handoff. The analysis sees what was recorded and gives each
+    detail it changes whole, rewritten with what she added, so a new value replaces the old
+    one instead of being appended to it. Her own messages stay on the inquiry word for word."""
+    return {**old, **{name: value for name, value in new.items() if value}}
 
 
 def handoff_missing(inquiry_type: InquiryType, fields: dict[str, Any]) -> list[str]:
@@ -231,16 +225,37 @@ def labels() -> dict[str, Any]:
     return _labels(get_settings().labels_file)
 
 
-def _value_text(name: str, value: Any) -> str:
+def _value_text(name: str, value: Any, *, whole: bool = False) -> str:
     if name in ENUM_FIELDS:
         return labels()["values"][name].get(value, str(value))
     text = " ".join(str(value).split())
     limit = get_settings().workflow.summary_value_characters
-    return text if len(text) <= limit else text[: limit - 1] + "…"
+    return text if whole or len(text) <= limit else text[: limit - 1] + "…"
 
 
 def _field_label(name: str) -> str:
     return labels()["fields"].get(name, name)
+
+
+def _same_text(text: str) -> str:
+    return " ".join(text.split()).strip(" .,;").casefold()
+
+
+def shown_fields(fields: dict[str, Any]) -> dict[str, Any]:
+    """The details worth showing: a free-text detail that only repeats what another detail
+    already shows (her word for the color when it is the color itself) is left out."""
+    given = {name: value for name, value in fields.items() if value is not None and value != ""}
+    # A chosen value (a color, a length) is what the secretary works with: it always stays.
+    seen = {_same_text(_value_text(n, v)) for n, v in given.items() if n in ENUM_FIELDS}
+    shown: dict[str, Any] = {}
+    for name, value in given.items():
+        if name not in ENUM_FIELDS:
+            text = _same_text(_value_text(name, value, whole=True))
+            if text in seen:
+                continue
+            seen.add(text)
+        shown[name] = value
+    return shown
 
 
 def customer_summary(
@@ -260,6 +275,7 @@ def recorded_lines(
     field never reaches the customer; such a detail is left out of the message only.
     """
     lines = []
+    fields = shown_fields(fields)
     for name in names:
         if name not in fields:
             continue
@@ -276,7 +292,7 @@ def secretary_summary(state: FlowState) -> str:
     """Two to four lines for the secretary, built from the structured fields only."""
     assert state.flow is not None
     words = labels()
-    fields = state.fields
+    fields = shown_fields(state.fields)
     head = [words["flows"][state.flow.value]]
     for name in (NAME, CONTACT_FOR):
         if name in fields:
@@ -317,14 +333,16 @@ def handoff_summary(
         contact_for = _value_text(CONTACT_FOR, fields[CONTACT_FOR])
         head.append(f"{_field_label(CONTACT_FOR)}: {contact_for}")
     lines = [" · ".join(head)]
+    shown = shown_fields(fields)
     if reason is not None:
         reason_text = words["reasons"].get(reason.value, reason.value)
         if reason_text != type_text:
             lines.append(f"{words['summary']['reason']}: {reason_text}")
+    # What happened is the heart of a handed-off inquiry: it is shown whole.
     recorded = [
-        f"{_field_label(n)}: {_value_text(n, fields[n])}"
+        f"{_field_label(n)}: {_value_text(n, shown[n], whole=n == 'issue_description')}"
         for n in HANDOFF_FIELDS.get(inquiry_type, ())
-        if n in fields
+        if n in shown
     ]
     if recorded:
         lines.append(f"{words['summary']['recorded']}: " + "; ".join(recorded))

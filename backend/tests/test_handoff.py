@@ -139,10 +139,10 @@ async def test_a_complaint_goes_out_immediately_with_an_alert(db, llm, fake, cid
     assert inquiry.missing_fields == []
     assert inquiry.summary.splitlines() == [
         "תלונה · שם: דנה",
-        "נרשם: מה קרה: הפאה הגיעה עם קשרים; מתי: אתמול",
+        "נרשם: מה קרה: הפאה הגיעה עם קשרים; מתי זה קרה: אתמול",
     ]
     (text,) = await bot_texts(db)
-    assert text.startswith("רשמתי את הפרטים:\nמה קרה: הפאה הגיעה עם קשרים\nמתי: אתמול\n\n")
+    assert text.startswith("רשמתי את הפרטים:\nמה קרה: הפאה הגיעה עם קשרים\nמתי זה קרה: אתמול\n\n")
     assert text.endswith(await template(db, TemplateKey.ESCALATION_URGENT))
     assert (await conversation_of(db)).human_handling
 
@@ -156,7 +156,7 @@ async def test_a_complaint_goes_out_immediately_with_an_alert(db, llm, fake, cid
         "התקבלה פנייה דחופה.\n\n"
         "לקוחה: דנה\n"
         "סוג הפנייה: תלונה\n\n"
-        "נרשם: מה קרה: הפאה הגיעה עם קשרים; מתי: אתמול\n\n"
+        "נרשם: מה קרה: הפאה הגיעה עם קשרים; מתי זה קרה: אתמול\n\n"
         f"לפנייה: http://localhost:8080/inquiries/{inquiry_id}"
     )
     assert (await notifications(db))[0].status == NotificationStatus.SENT
@@ -197,7 +197,7 @@ async def test_a_promise_in_a_complaint_detail_is_not_repeated(db, llm, fake, ci
     await complain(cid, fake, fields=fields)
     await run(llm)
     (text,) = await bot_texts(db)
-    assert "החזר" not in text and "מתי: אתמול" in text
+    assert "החזר" not in text and "מתי זה קרה: אתמול" in text
     (inquiry,) = await inquiries(db)
     assert inquiry.details["fields"]["issue_description"] == fields["issue_description"]
 
@@ -391,7 +391,9 @@ async def test_after_a_handoff_the_bot_still_answers_questions(db, llm, fake, ci
 async def test_a_complaint_that_goes_on_is_added_to_the_same_inquiry(db, llm, fake, cid, mail):
     inquiry_id = await handed_off(db, llm, fake, cid)
     reply = "הבנתי, הוספתי את מה שכתבת לפנייה, והמזכירה תחזור אלייך."
-    fake.on(Analysis, analysis(Intent.COMPLAINT, {"issue_description": "גם הגוון לא נכון"}))
+    # The analysis gives the detail whole, rewritten with what she added.
+    whole = "הפאה הגיעה עם קשרים, וגם הגוון לא נכון"
+    fake.on(Analysis, analysis(Intent.COMPLAINT, {"issue_description": whole}))
     fake.on(Answer, answer(reply, []))
     await say(cid, "וגם הגוון לא נכון!")
     await run(llm)
@@ -399,14 +401,58 @@ async def test_a_complaint_that_goes_on_is_added_to_the_same_inquiry(db, llm, fa
     assert (await bot_texts(db))[-1] == reply
     (inquiry,) = await inquiries(db)
     assert inquiry.id == inquiry_id
-    assert inquiry.details["fields"]["issue_description"] == (
-        "הפאה הגיעה עם קשרים; גם הגוון לא נכון"
-    )
+    assert inquiry.details["fields"]["issue_description"] == whole
+    # When it happened, which she did not touch, stays.
+    assert inquiry.details["fields"]["issue_time"] == "אתמול"
     assert inquiry.updated_after_creation
     assert len(inquiry.details["message_ids"]) == 2
     # One alert: the secretary already has it.
     assert [n.kind for n in await notifications(db)] == [NotificationKind.URGENT_INQUIRY]
     assert "## The secretary has her inquiry" in fake.calls[-1].system
+
+
+async def test_a_complaint_told_in_several_messages_reads_as_one(db, llm, fake, cid):
+    """She tells the complaint in parts, and corrects a typo on the way. The secretary gets
+    one detail rewritten each time, whole and without repeats, and her words as she wrote them.
+    """
+    # Two messages in a row are answered once.
+    fake.on(Analysis, analysis(Intent.COMPLAINT, {
+        "issue_description": "הפאה חזרה מתיקון ולא תוקנה נכון, למרות בקשות חוזרות",
+        "issue_time": "שבוע שעבר",
+    }))
+    await say(cid, "אוקי, הפאה שחזרה מתיקון שבוע שעבר לא תוקנה נכון")
+    await say(cid, "ביקשתי כמה פעתים")
+    await run(llm)
+    assert fake.count(Analysis) == 1
+    assert len(await bot_texts(db)) == 1
+    (inquiry,) = await inquiries(db)
+    inquiry_id = inquiry.id
+
+    # Then she adds what it was about. The analysis sees what was recorded.
+    whole = (
+        "הפאה של שבת חזרה מתיקון רשת קדמית ולא תוקנה נכון, למרות בקשות חוזרות"
+    )
+    fake.on(Analysis, analysis(Intent.COMPLAINT, {"issue_description": whole}))
+    fake.on(Answer, answer("הוספתי את זה לפנייה, והמזכירה תראה.", []))
+    await say(cid, "פעמים, וזה לא קרה")
+    await say(cid, "אני מדברת על הפאה של שבת שהייתה צריכה תיקון רשת קדמית")
+    await run(llm)
+    analysed = [c for c in fake.calls if c.schema == "Analysis"][-1].user
+    assert "<handed_off_inquiry>" in analysed
+    assert "type: complaint" in analysed
+    assert "issue_description=הפאה חזרה מתיקון" in analysed
+
+    (inquiry,) = await inquiries(db)
+    assert inquiry.id == inquiry_id
+    fields = inquiry.details["fields"]
+    assert fields == {"issue_description": whole, "issue_time": "שבוע שעבר"}
+    # The summary shows what happened whole, once, and labels the time clearly.
+    assert whole in inquiry.summary
+    assert inquiry.summary.count(whole) == 1
+    assert "…" not in inquiry.summary
+    assert "מתי זה קרה: שבוע שעבר" in inquiry.summary
+    # Her four messages stay on the inquiry word for word.
+    assert len(inquiry.details["message_ids"]) == 4
 
 
 async def test_a_new_request_after_a_handoff_starts_no_collection(db, llm, fake, cid):

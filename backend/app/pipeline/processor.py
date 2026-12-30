@@ -151,6 +151,8 @@ class PendingHandoff:
 
     inquiry_id: int
     type: InquiryType
+    # The details recorded on it so far, so that what she adds is merged into them.
+    fields: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -472,7 +474,9 @@ async def load_context(db: AsyncSession, claim: Claim) -> Context:
     if conversation.pending_handoff_inquiry_id is not None:
         inquiry = await db.get(Inquiry, conversation.pending_handoff_inquiry_id)
         if inquiry is not None and inquiry.deleted_at is None:
-            pending = PendingHandoff(inquiry.id, inquiry.type)
+            pending = PendingHandoff(
+                inquiry.id, inquiry.type, dict(inquiry.details.get("fields", {}))
+            )
     return Context(
         conversation_id=conversation.id,
         customer_phone=customer.phone_e164,
@@ -1019,11 +1023,27 @@ def _conversation_block(context: Context) -> str:
             "(her reply after the assistant asked whether she already got an answer)\n"
             f"{reply}"
         )
+    handed_off = ""
+    if context.pending is not None:
+        handed_off = (
+            f"<handed_off_inquiry>\n{_handed_off_block(context.pending)}\n"
+            "</handed_off_inquiry>\n\n"
+        )
     return (
         f"<collection_state>\n{_state_block(context.state)}\n</collection_state>\n\n"
+        f"{handed_off}"
         f"<conversation_history>\n{history}\n</conversation_history>\n\n"
         f"<customer_messages>\n{current}\n</customer_messages>"
     )
+
+
+def _handed_off_block(pending: PendingHandoff) -> str:
+    """The inquiry the secretary already has. Field values are the customer's words: data."""
+    lines = [f"type: {pending.type.value}"]
+    if pending.fields:
+        recorded = "; ".join(f"{k}={_escape(str(v))}" for k, v in pending.fields.items())
+        lines.append(f"recorded: {recorded}")
+    return "\n".join(lines)
 
 
 def _state_block(state: FlowState) -> str:

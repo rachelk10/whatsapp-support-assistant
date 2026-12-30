@@ -224,6 +224,33 @@ async def test_the_inquiry_shows_her_own_words(client, db, secretary):
     assert (await client.get(f"{API}/inquiries/{collected.id}")).json()["customer_messages"] == []
 
 
+async def test_the_inquiry_hides_repeats_and_shows_her_other_open_inquiries(
+    client, db, secretary
+):
+    customer = await make_customer(db, "רבקה")
+    purchase = inquiry(
+        customer,
+        details={"fields": {"color": "brown", "color_raw": "חום", "length": "short"}},
+    )
+    complaint = inquiry(customer, type=InquiryType.COMPLAINT, priority=InquiryPriority.URGENT)
+    done = inquiry(customer, type=InquiryType.STYLING, status=InquiryStatus.DONE)
+    db.add_all([purchase, complaint, done])
+    await db.commit()
+
+    details = (await client.get(f"{API}/inquiries/{purchase.id}")).json()
+    # Her word for the color is the color itself: shown once.
+    assert details["fields"] == {"color": "brown", "length": "short"}
+    assert details["other_open"] == [
+        {"id": complaint.id, "type": "complaint", "priority": "urgent"}
+    ]
+
+    # A word that adds to the color stays.
+    purchase.details = {"fields": {"color": "brown", "color_raw": "חום עם גוונים בהירים"}}
+    await db.commit()
+    fields = (await client.get(f"{API}/inquiries/{purchase.id}")).json()["fields"]
+    assert fields["color_raw"] == "חום עם גוונים בהירים"
+
+
 # --- Conversations ---
 
 

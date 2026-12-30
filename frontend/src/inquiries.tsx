@@ -293,6 +293,14 @@ export function InquiryFacts({ inquiry }: { inquiry: Inquiry }) {
   const fields = Object.entries(inquiry.fields);
   return (
     <>
+      {inquiry.other_open.length > 0 && (
+        <p className="other-open">
+          <strong>ללקוחה יש עוד {inquiry.other_open.length === 1 ? "פנייה פתוחה" : "פניות פתוחות"}: </strong>
+          {inquiry.other_open
+            .map((o) => labels.type(o.type) + (o.priority === "urgent" ? " (דחוף)" : ""))
+            .join(", ")}
+        </p>
+      )}
       {inquiry.summary && (
         <>
           <h2>סיכום הבוט</h2>

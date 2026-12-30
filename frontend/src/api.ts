@@ -184,6 +184,8 @@ export interface Inquiry extends InquiryItem {
   notes: Note[];
   /** What she wrote about this inquiry, word for word. */
   customer_messages: { id: number; type: string; text: string | null; created_at: string }[];
+  /** Her other open inquiries, urgent first. */
+  other_open: { id: number; type: string; priority: Priority }[];
 }
 
 export interface InquiryFilter {

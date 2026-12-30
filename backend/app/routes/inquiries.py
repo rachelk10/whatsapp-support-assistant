@@ -22,6 +22,7 @@ from app.models.enums import (
     PartialReason,
     SenderRole,
 )
+from app.pipeline.inquiries import OPEN_STATUSES, shown_fields
 from app.routes.common import Page, Paging, paging
 
 router = APIRouter(prefix="/inquiries", tags=["inquiries"])
@@ -74,6 +75,12 @@ class CustomerMessageOut(BaseModel):
     created_at: datetime
 
 
+class OtherInquiryOut(BaseModel):
+    id: int
+    type: InquiryType
+    priority: InquiryPriority
+
+
 class InquiryOut(InquiryItem):
     handoff_reason: HandoffReason | None
     partial_reason: PartialReason | None
@@ -88,6 +95,8 @@ class InquiryOut(InquiryItem):
     # What she wrote about this inquiry, word for word: the bot's summary has only the
     # details it recorded, and an inquiry handed to the secretary may record none.
     customer_messages: list[CustomerMessageOut]
+    # Her other open inquiries, urgent first, so that one call can handle them all.
+    other_open: list[OtherInquiryOut]
 
 
 class StatusIn(BaseModel):
@@ -200,11 +209,21 @@ async def inquiry_details(db: AsyncSession, inquiry: Inquiry) -> InquiryOut:
         if message_ids
         else []
     )
+    others = await db.scalars(
+        select(Inquiry)
+        .where(
+            Inquiry.customer_id == inquiry.customer_id,
+            Inquiry.id != inquiry.id,
+            Inquiry.status.in_(OPEN_STATUSES),
+            Inquiry.deleted_at.is_(None),
+        )
+        .order_by(case((Inquiry.priority == InquiryPriority.URGENT, 0), else_=1), Inquiry.id)
+    )
     return InquiryOut(
         **_item(inquiry, customer),
         handoff_reason=inquiry.handoff_reason,
         partial_reason=inquiry.partial_reason,
-        fields=inquiry.details.get("fields", {}),
+        fields=shown_fields(inquiry.details.get("fields", {})),
         missing_fields=inquiry.missing_fields,
         contact_for=inquiry.contact_for,
         customer_visible_status=inquiry.customer_visible_status,
@@ -218,6 +237,7 @@ async def inquiry_details(db: AsyncSession, inquiry: Inquiry) -> InquiryOut:
             CustomerMessageOut(id=m.id, type=m.type, text=m.text, created_at=m.created_at)
             for m in messages
         ],
+        other_open=[OtherInquiryOut(id=o.id, type=o.type, priority=o.priority) for o in others],
     )
 
 
