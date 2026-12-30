@@ -2,7 +2,8 @@
   // GitHub Codespaces: runs the whole system (docker compose) for demos.
   // Secrets come from Codespaces secrets (OPENAI_API_KEY), never from the repository.
   "name": "wigbot demo",
-  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  // Pinned: the docker-in-docker feature has no packages for newer Ubuntu releases yet.
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
   "features": {
     "ghcr.io/devcontainers/features/docker-in-docker:2": {}
   },
