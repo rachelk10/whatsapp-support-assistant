@@ -27,11 +27,14 @@ from app.inbox import (
     set_human_handling,
 )
 from app.models import Conversation, Customer, Inquiry, Message, User
-from app.models.enums import ConversationStatus
+from app.models.enums import ConversationStatus, ProcessingStatus, SenderRole
 
 router = APIRouter(prefix="/test-chat", tags=["test-chat"])
 
 MAX_TEXT = 4096
+
+# Customer messages the bot has not answered yet.
+WAITING = {ProcessingStatus.PENDING, ProcessingStatus.PROCESSING}
 
 
 class CustomerIn(BaseModel):
@@ -95,6 +98,8 @@ class ChatOut(BaseModel):
     customer: CustomerOut
     conversation: ConversationOut | None
     messages: list[MessageOut]
+    # A customer message is waiting for the bot while the bot is active.
+    bot_typing: bool
     inquiries: list[InquiryOut]
 
 
@@ -152,13 +157,23 @@ async def get_chat(
     conversation = await _latest_conversation(db, customer)
     if conversation is None:
         return ChatOut(
-            customer=_customer_out(customer), conversation=None, messages=[], inquiries=[]
+            customer=_customer_out(customer),
+            conversation=None,
+            messages=[],
+            bot_typing=False,
+            inquiries=[],
         )
-    messages = await db.scalars(
-        select(Message)
-        .where(Message.conversation_id == conversation.id)
-        .order_by(Message.created_at, Message.id)
+    messages = list(
+        await db.scalars(
+            select(Message)
+            .where(Message.conversation_id == conversation.id)
+            .order_by(Message.created_at, Message.id)
+        )
     )
+    waiting = any(
+        m.sender_role == SenderRole.CUSTOMER and m.processing_status in WAITING for m in messages
+    )
+    bot_typing = waiting and (await bot_status(db, await db.scalar(select(func.now())))).active
     inquiries = await db.scalars(
         select(Inquiry).where(Inquiry.conversation_id == conversation.id).order_by(Inquiry.id)
     )
@@ -187,6 +202,7 @@ async def get_chat(
             )
             for m in messages
         ],
+        bot_typing=bot_typing,
         inquiries=[
             InquiryOut(
                 id=i.id,

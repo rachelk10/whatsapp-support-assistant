@@ -9,7 +9,7 @@ import {
   type TestCustomer,
 } from "./api";
 
-const REFRESH_MS = 2000;
+const REFRESH_MS = 1000;
 
 const ROLE_LABELS: Record<ChatMessage["sender_role"], string> = {
   customer: "לקוחה",
@@ -122,6 +122,7 @@ export function TestChat() {
               {chat?.messages.map((message) => (
                 <MessageItem key={message.id} message={message} />
               ))}
+              {chat?.bot_typing && <li className="message bot typing">מקליד...</li>}
               {chat && chat.messages.length === 0 && <li className="empty">אין עדיין הודעות</li>}
             </ol>
             <TextForm

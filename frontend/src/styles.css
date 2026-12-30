@@ -503,6 +503,11 @@ label.switch {
   align-items: flex-end;
 }
 
+.message.typing {
+  color: #777;
+  font-style: italic;
+}
+
 .messages.tall {
   max-height: 70vh;
 }

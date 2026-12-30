@@ -27,6 +27,7 @@ async def test_owner_talks_to_the_bot_and_acts_as_the_secretary(client, db):
     customer = (await client.post(f"{CHAT}/customers", json={"name": "דנה"})).json()
     path = f"{CHAT}/customers/{customer['id']}"
     assert (await client.get(f"{CHAT}/customers")).json() == [customer]
+    assert (await client.get(path)).json()["bot_typing"] is False
 
     sent = await client.post(f"{path}/messages", json={"text": "שלום", "client_message_id": "x1"})
     assert sent.json() == {"duplicate": False}
@@ -37,6 +38,8 @@ async def test_owner_talks_to_the_bot_and_acts_as_the_secretary(client, db):
     assert [(m["sender_role"], m["text"], m["processing_status"]) for m in chat["messages"]] == [
         ("customer", "שלום", "pending")
     ]
+    # Her message waits for the bot, which is active: the chat shows that it is typing.
+    assert chat["bot_typing"] is True
     assert chat["conversation"]["human_handling"] is False
 
     assert (

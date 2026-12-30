@@ -60,6 +60,8 @@ export interface Chat {
     missing_fields: string[];
   } | null;
   messages: ChatMessage[];
+  // A customer message is waiting for the bot while the bot is active.
+  bot_typing: boolean;
   inquiries: ChatInquiry[];
 }
 

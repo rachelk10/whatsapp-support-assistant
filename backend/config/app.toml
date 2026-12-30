@@ -30,7 +30,8 @@ max_characters = 25000
 [llm]
 provider = "openai"
 model = "gpt-4.1-mini-2025-04-14"
-timeout_seconds = 30
+# Seconds. The slowest successful call so far took about 14; a stuck call is retried sooner.
+timeout_seconds = 15
 # US dollars per million tokens. Update together with the model.
 input_price_per_million = "0.40"
 output_price_per_million = "1.60"
