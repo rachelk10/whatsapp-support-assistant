@@ -72,6 +72,7 @@ from app.pipeline.inquiries import (
     load_facts,
     merge_handoff_fields,
     recorded_lines,
+    request_bot_summary,
     state_of,
     store_state,
     write_collection_inquiry,
@@ -1026,8 +1027,7 @@ def _conversation_block(context: Context) -> str:
     handed_off = ""
     if context.pending is not None:
         handed_off = (
-            f"<handed_off_inquiry>\n{_handed_off_block(context.pending)}\n"
-            "</handed_off_inquiry>\n\n"
+            f"<handed_off_inquiry>\n{_handed_off_block(context.pending)}\n</handed_off_inquiry>\n\n"
         )
     return (
         f"<collection_state>\n{_state_block(context.state)}\n</collection_state>\n\n"
@@ -1280,6 +1280,7 @@ async def _create_inquiry(
             inquiry.summary = plan.summary
             inquiry.missing_fields = plan.missing
             inquiry.updated_after_creation = True
+            request_bot_summary(inquiry)
             await _alert_if_urgent(db, inquiry)
             return inquiry.id
     inquiry = Inquiry(
@@ -1295,6 +1296,7 @@ async def _create_inquiry(
         missing_fields=plan.missing,
         contact_for=plan.fields.get("contact_for"),
     )
+    request_bot_summary(inquiry)
     db.add(inquiry)
     await db.flush()
     await _alert_if_urgent(db, inquiry)
@@ -1323,6 +1325,7 @@ async def _add_follow_up(
     )
     inquiry.contact_for = fields.get("contact_for", inquiry.contact_for)
     inquiry.updated_after_creation = True
+    request_bot_summary(inquiry)
     if inquiry.status in REOPENED_STATUSES:
         inquiry.status = InquiryStatus.IN_PROGRESS
         inquiry.closed_at = None

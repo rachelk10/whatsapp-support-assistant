@@ -77,6 +77,10 @@ class WorkflowSettings(BaseModel):
     # Times she may press for a price the knowledge base does not have before a handoff.
     price_presses: int = Field(gt=0)
     summary_value_characters: int = Field(gt=0)
+    # The model's summary of an inquiry for the secretary.
+    bot_summary_delay_seconds: float = Field(ge=0)
+    bot_summary_messages: int = Field(gt=0)
+    bot_summary_characters: int = Field(gt=0)
 
 
 class OutboxSettings(BaseModel):

@@ -1,6 +1,6 @@
 """Worker process: processes incoming messages, sends outgoing messages and email alerts,
-and scans timers (bot state changes, stuck messages, idle collections, human handling
-after a quiet week, the daily summary).
+scans timers (bot state changes, stuck messages, idle collections, human handling after a
+quiet week, the daily summary), and writes the model's summaries of inquiries.
 
 One process in the first version. No queue or scheduler: it polls the database.
 """
@@ -22,6 +22,7 @@ from app.logging import setup_logging
 from app.mailer import get_email_sender
 from app.notifications import schedule_daily_summary, send_next_notification
 from app.outbox import send_next
+from app.pipeline.bot_summary import summarize_next
 from app.pipeline.inquiries import create_idle_partials
 from app.pipeline.processor import process_next, reset_stuck
 
@@ -32,9 +33,15 @@ BATCH = 20
 
 
 async def run(stop: asyncio.Event) -> None:
-    settings = get_settings().worker
     sessionmaker = get_sessionmaker()
     llm = LLMService(get_provider(), sessionmaker)
+    # Summaries run beside the main loop, in the same process, so that a model call for a
+    # summary never delays a customer's answer.
+    await asyncio.gather(_main_loop(stop, llm), _summary_loop(stop, llm))
+
+
+async def _main_loop(stop: asyncio.Event, llm: LLMService) -> None:
+    settings = get_settings().worker
     next_heartbeat = next_scan = 0.0
     while not stop.is_set():
         now = time.monotonic()
@@ -51,6 +58,21 @@ async def run(stop: asyncio.Event) -> None:
             await asyncio.wait_for(stop.wait(), timeout=settings.poll_seconds)
         except TimeoutError:
             pass
+
+
+async def _summary_loop(stop: asyncio.Event, llm: LLMService) -> None:
+    poll = get_settings().worker.poll_seconds
+    while not stop.is_set():
+        await _guard("inquiry summaries", _repeat(lambda: _summarize_one(llm)))
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=poll)
+        except TimeoutError:
+            pass
+
+
+async def _summarize_one(llm: LLMService) -> bool:
+    async with get_sessionmaker()() as db:
+        return await summarize_next(db, llm)
 
 
 async def _guard(name: str, task) -> None:

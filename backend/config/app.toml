@@ -78,6 +78,14 @@ max_unclear = 3
 price_presses = 1
 # Longest free-text detail repeated to the customer in the summary of an inquiry.
 summary_value_characters = 80
+# The model writes its own summary of an inquiry for the secretary, from the conversation,
+# this long after the inquiry was created or changed (so a burst of messages gets one call).
+# Until then, or if the model fails, the summary built from the recorded details is shown.
+bot_summary_delay_seconds = 5
+# The latest messages of the conversation the summary is written from.
+bot_summary_messages = 30
+# A longer summary is cut.
+bot_summary_characters = 1200
 
 [outbox]
 backoff_seconds = [5, 30, 120, 600]

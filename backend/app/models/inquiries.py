@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import ForeignKey, Index, Text
+from sqlalchemy import ForeignKey, Index, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, CreatedAt, IntPK, UpdatedAt, str_enum
@@ -24,6 +24,11 @@ class Inquiry(Base):
         Index(None, "status", "priority", "created_at"),
         Index(None, "customer_id"),
         Index(None, "conversation_id"),
+        Index(
+            None,
+            "bot_summary_due_at",
+            postgresql_where=text("bot_summary_due_at IS NOT NULL"),
+        ),
     )
 
     id: Mapped[IntPK]
@@ -41,7 +46,13 @@ class Inquiry(Base):
         server_default=InquiryPriority.NORMAL.value,
     )
     details: Mapped[dict[str, Any]] = mapped_column(default=dict, server_default="{}")
+    # Built from the structured fields: the fallback, and what the urgent email holds.
     summary: Mapped[str | None] = mapped_column(Text)
+    # The model's own summary of the conversation for the secretary, written by the Worker
+    # after the inquiry is created or changed. None: the structured summary is shown.
+    bot_summary: Mapped[str | None] = mapped_column(Text)
+    # Set when the inquiry changed and the model's summary should be written again.
+    bot_summary_due_at: Mapped[datetime | None]
     customer_visible_status: Mapped[str | None] = mapped_column(Text)
     source: Mapped[InquirySource] = mapped_column(str_enum(InquirySource, "source"))
     handoff_reason: Mapped[HandoffReason | None] = mapped_column(

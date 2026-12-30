@@ -258,6 +258,20 @@ def shown_fields(fields: dict[str, Any]) -> dict[str, Any]:
     return shown
 
 
+def field_lines(fields: dict[str, Any]) -> list[str]:
+    """Each recorded detail as "label: value", for the secretary."""
+    return [
+        f"{_field_label(name)}: {_value_text(name, value, whole=True)}"
+        for name, value in shown_fields(fields).items()
+    ]
+
+
+def request_bot_summary(inquiry: Inquiry) -> None:
+    """The inquiry changed: the Worker writes the model's summary again. Part of the caller's
+    transaction, so a summary is never asked for a change that was rolled back."""
+    inquiry.bot_summary_due_at = func.now()
+
+
 def customer_summary(
     flow: Flow, fields: dict[str, Any], sources: ApprovedSources, language: str
 ) -> str:
@@ -368,6 +382,7 @@ async def write_collection_inquiry(
         "open_questions": state.open_questions,
     }
     inquiry = None
+    changed = True
     if state.inquiry_id is not None:
         inquiry = await db.get(Inquiry, state.inquiry_id, with_for_update=True)
         if inquiry is not None and inquiry.deleted_at is not None:
@@ -394,6 +409,8 @@ async def write_collection_inquiry(
         if inquiry.status in REOPENED_STATUSES:
             inquiry.status = InquiryStatus.IN_PROGRESS
             inquiry.closed_at = None
+    else:
+        changed = False
     inquiry.details = details
     inquiry.missing_fields = state.missing()
     inquiry.is_complete = write.complete
@@ -402,6 +419,8 @@ async def write_collection_inquiry(
     elif inquiry.partial_reason is None:
         inquiry.partial_reason = write.partial_reason or PartialReason.TOPIC_SWITCH
     inquiry.contact_for = state.fields.get(CONTACT_FOR)
+    if changed:
+        request_bot_summary(inquiry)
     inquiry.summary = secretary_summary(state)
     await db.flush()
     return inquiry

@@ -143,3 +143,9 @@ class Answer(BaseModel):
     found_in_knowledge: bool
     knowledge_ids: list[int]
     text: str
+
+
+class InquirySummary(BaseModel):
+    """The model's summary of an inquiry for the secretary."""
+
+    text: str

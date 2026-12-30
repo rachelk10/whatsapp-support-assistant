@@ -210,7 +210,7 @@ async def get_chat(
                 status=i.status,
                 priority=i.priority,
                 handoff_reason=i.handoff_reason,
-                summary=i.summary,
+                summary=i.bot_summary or i.summary,
                 details=i.details,
                 missing_fields=i.missing_fields,
                 is_complete=i.is_complete,

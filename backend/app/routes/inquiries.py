@@ -127,7 +127,8 @@ def _item(inquiry: Inquiry, customer: Customer) -> dict[str, Any]:
         "status": inquiry.status,
         "priority": inquiry.priority,
         "customer": customer_out(customer),
-        "summary": inquiry.summary,
+        # The model's summary when it was written, else the one built from the details.
+        "summary": inquiry.bot_summary or inquiry.summary,
         "is_complete": inquiry.is_complete,
         "updated_after_creation": inquiry.updated_after_creation,
         "conversation_id": inquiry.conversation_id,
