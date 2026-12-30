@@ -110,7 +110,7 @@ export function DemoChat() {
                 <div className="demo-time">{TIME.format(new Date(m.created_at))}</div>
               </li>
             ))}
-            {chat?.bot_typing && <li className="demo-bubble bot demo-typing">מקליד...</li>}
+            {chat?.bot_typing && <li className="demo-bubble bot demo-typing">מקלידה...</li>}
             <li ref={bottom} aria-hidden className="demo-end" />
           </ol>
           <form className="demo-compose" onSubmit={(e) => void send(e)}>
