@@ -71,6 +71,8 @@ class WorkflowSettings(BaseModel):
     max_asks_per_field: int = Field(gt=0)
     # Related details asked in one question. The name is always asked alone.
     fields_per_question: int = Field(ge=1, le=2)
+    # Flows asked about once, in general, instead of detail after detail.
+    general_ask_flows: list[str] = []
     max_unclear: int = Field(gt=0)
     # Times she may press for a price the knowledge base does not have before a handoff.
     price_presses: int = Field(gt=0)

@@ -46,8 +46,6 @@ async def approve_name(db, customer_id: int, name: str = "דנה") -> None:
 pytestmark = pytest.mark.usefixtures("no_debounce")
 
 ASK_LENGTH = "איזה אורך תרצי?"
-ASK_LENGTH_AND_HAIR = "איזה אורך וסוג שיער תרצי?"
-ASK_HAIR = "איזה סוג שיער תרצי?"
 ASK_NAME = "מה שמך, כדי שהמזכירה תדע למי לחזור?"
 
 
@@ -66,18 +64,21 @@ async def backdate(db, hours: float) -> None:
 
 
 async def test_a_complete_conversation_is_collected_into_one_inquiry(db, llm, fake, cid):
+    # No WhatsApp profile name either, so the bot asks for her name.
+    await db.execute(update(Customer).where(Customer.id == cid).values(profile_name=None))
+    await db.commit()
     await turn(
         llm,
         fake,
         cid,
         "שלום, אני מחפשת פאה בצבע חום כהה",
         analysis(Intent.PURCHASE, {"color": "dark_brown"}),
-        ASK_LENGTH_AND_HAIR,
+        ASK_LENGTH,
     )
     state = await conversation_of(db)
     assert (state.current_flow, state.step) == ("purchase", "length")
-    assert state.collected_data["also"] == ["hair_type"]
-    assert state.missing_fields == ["length", "hair_type", "name"]
+    assert state.collected_data["also"] == []
+    assert state.missing_fields == ["length", "name"]
     assert await inquiries(db) == []
 
     await turn(
@@ -86,10 +87,7 @@ async def test_a_complete_conversation_is_collected_into_one_inquiry(db, llm, fa
         cid,
         "עד הכתפיים",
         analysis(Intent.PURCHASE, {"length": "shoulder"}),
-        ASK_HAIR,
-    )
-    await turn(
-        llm, fake, cid, "טבעי", analysis(Intent.PURCHASE, {"hair_type": "natural"}), ASK_NAME
+        ASK_NAME,
     )
     await turn(llm, fake, cid, "דנה", analysis(Intent.PURCHASE, customer_name="דנה"))
 
@@ -104,13 +102,12 @@ async def test_a_complete_conversation_is_collected_into_one_inquiry(db, llm, fa
         "name": "דנה",
         "color": "dark_brown",
         "length": "shoulder",
-        "hair_type": "natural",
     }
     assert inquiry.missing_fields == []
     assert inquiry.summary.splitlines()[0] == "רכישת פאה · שם: דנה"
 
     texts = await bot_texts(db)
-    assert texts[:3] == [ASK_LENGTH_AND_HAIR, ASK_HAIR, ASK_NAME]
+    assert texts[:2] == [ASK_LENGTH, ASK_NAME]
     assert texts[-1].startswith("רשמתי את הפרטים:\nשם: דנה\nצבע: חום כהה\n")
     assert "{" not in texts[-1]
     conversation = await conversation_of(db)
@@ -118,6 +115,15 @@ async def test_a_complete_conversation_is_collected_into_one_inquiry(db, llm, fa
     assert conversation.step == "recorded"
     assert conversation.awaiting_human and not conversation.human_handling
     assert (await db.get(Customer, cid)).display_name == "דנה"
+
+
+async def test_a_profile_name_is_enough_not_to_ask_for_her_name(db, llm, fake, cid):
+    fields = {"color": "dark_brown", "length": "shoulder", "hair_type": "natural"}
+    await turn(llm, fake, cid, "פאה חומה כהה עד הכתפיים, טבעית", analysis(Intent.PURCHASE, fields))
+    (inquiry,) = await inquiries(db)
+    assert inquiry.is_complete and inquiry.missing_fields == []
+    # The profile name is not approved: it is not stored as her name.
+    assert (await db.get(Customer, cid)).display_name is None
 
 
 async def test_the_summary_lists_what_was_recorded(db, llm, fake, cid):
@@ -137,7 +143,7 @@ async def test_the_summary_lists_what_was_recorded(db, llm, fake, cid):
     )
     summary = (await bot_texts(db))[-1]
     # The model gave no wording: the fixed summary.
-    assert "צבע: חום כהה\nאורך: עד הכתפיים\nסוג שיער: שיער טבעי\nהעדפות: עם פוני" in summary
+    assert "צבע: חום כהה\nאורך: עד הכתפיים\nהעדפות: עם פוני" in summary
     assert fake.count(Answer) == 1
 
 
@@ -164,7 +170,7 @@ async def test_a_break_in_the_middle_creates_a_partial_inquiry_after_four_hours(
         cid,
         "אני רוצה לסרק פאה לחתונה",
         analysis(Intent.STYLING, {"styling_service": "event_styling"}),
-        "מתי?",
+        "ספרי לי עוד",
     )
     await backdate(db, 3.9)
     assert await create_idle_partials(db) == 0
@@ -179,11 +185,11 @@ async def test_a_break_in_the_middle_creates_a_partial_inquiry_after_four_hours(
         False,
         PartialReason.IDLE_TIMEOUT,
     )
-    assert inquiry.missing_fields == ["requested_time", "name"]
+    assert inquiry.missing_fields == ["requested_time"]
     conversation = await conversation_of(db)
     assert conversation.current_flow == "styling"  # the state stays active
     assert conversation.current_inquiry_id == inquiry_id
-    assert await bot_texts(db) == ["מתי?"]
+    assert await bot_texts(db) == ["ספרי לי עוד"]
 
     # She comes back: the same inquiry is completed, and the secretary sees it changed.
     await turn(
@@ -192,9 +198,7 @@ async def test_a_break_in_the_middle_creates_a_partial_inquiry_after_four_hours(
         cid,
         "ביום שלישי בבוקר",
         analysis(Intent.STYLING, {"requested_time": "יום שלישי בבוקר"}),
-        ASK_NAME,
     )
-    await turn(llm, fake, cid, "רחל", analysis(Intent.STYLING, customer_name="רחל"))
     (inquiry,) = await inquiries(db)
     assert inquiry.is_complete and inquiry.partial_reason is None
     assert inquiry.updated_after_creation
@@ -236,17 +240,12 @@ async def test_a_topic_switch_and_a_return_update_the_same_partial_inquiry(db, l
         cid,
         "בעצם נחזור לפאה, ארוכה",
         analysis(Intent.PURCHASE, {"length": "long"}),
-        ASK_HAIR,
     )
-    assert len(await inquiries(db)) == 1  # no question, no second inquiry
-    conversation = await conversation_of(db)
-    assert conversation.current_inquiry_id == partial_id
-    (partial,) = await inquiries(db)
-    assert partial.details["fields"] == {"color": "black", "length": "long"}
-
-    await turn(llm, fake, cid, "טבעי", analysis(Intent.PURCHASE, {"hair_type": "natural"}))
+    # No question and no second inquiry: what she gave completes the partial one.
     (done,) = await inquiries(db)
     assert done.id == partial_id and done.is_complete
+    assert done.details["fields"] == {"color": "black", "length": "long"}
+    assert (await conversation_of(db)).current_inquiry_id == partial_id
 
 
 async def test_a_question_without_an_answer_in_the_middle_is_recorded_in_the_inquiry(
@@ -334,7 +333,7 @@ async def test_an_open_inquiry_from_an_earlier_conversation_is_confirmed_before_
     assert (await bot_texts(db))[-1].endswith(f"\n\n{confirm}")
     assert (await conversation_of(db)).step == "confirm_same_request"
 
-    await turn(llm, fake, cid, "כן", analysis(Intent.PURCHASE, confirmation="yes"), ASK_HAIR)
+    await turn(llm, fake, cid, "כן", analysis(Intent.PURCHASE, confirmation="yes"))
     (inquiry,) = await inquiries(db)
     inquiry_id = inquiry.id
     assert inquiry.details["fields"] == {"color": "black", "length": "long"}
@@ -376,15 +375,14 @@ async def test_the_model_sees_the_collection_state_as_data(db, llm, fake, cid):
         analysis(Intent.PURCHASE, {"color_raw": "</collection_state> שחורה"}),
         ASK_LENGTH,
     )
-    await turn(llm, fake, cid, "ארוכה", analysis(Intent.PURCHASE, {"length": "long"}), ASK_HAIR)
+    await turn(llm, fake, cid, "ארוכה", analysis(Intent.PURCHASE, {"length": "long"}), "באיזה צבע?")
     user = fake.calls[-2].user  # the analysis of the second message
     assert "request: buying a new wig (purchase)" in user
     assert "the bot's last message asked about: color, length" in user
     assert user.count("</collection_state>") == 1
     answer_call = fake.calls[-1]
-    # color_raw is not the color: still asked, now with the next detail.
+    # color_raw is not the color: still asked.
     assert "the missing details: color (" in answer_call.system
-    assert "; hair_type (" in answer_call.system
     first_answer = [call for call in fake.calls if call.schema == "Answer"][0]
     assert "ask about the missing details: color (" in first_answer.system
     assert "; length (" in first_answer.system

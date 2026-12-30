@@ -8,7 +8,7 @@ from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import audit
-from app.auth.deps import AuthState, Login, get_login
+from app.auth.deps import AuthState, Login, get_login, role_allowed_here
 from app.auth.mfa import accept_code, new_secret
 from app.auth.throttle import check_login_allowed, check_mfa_allowed, login_key
 from app.auth.users import UserManager, auth_backend, get_session_strategy, get_user_manager
@@ -73,7 +73,7 @@ async def log_in(
     user = await manager.authenticate(
         OAuth2PasswordRequestForm(username=body.email.strip(), password=body.password)
     )
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or not role_allowed_here(user.role):
         audit.add_audit(db, audit.LOGIN_FAILED, entity_type="login", entity_id=key, ip=ip)
         await db.commit()
         raise ApiError(400, "bad_credentials", "Wrong email or password")

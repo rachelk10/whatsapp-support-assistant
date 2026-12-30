@@ -4,10 +4,11 @@
 # Fixed templates do not go through the answer checks, so they must not contain a price,
 # date or promise.
 
-# Sent once, before the first bot answer in a conversation. Required (privacy, spec 23):
-# that she is talking with a bot and that the conversation is saved. The bot's answer
-# follows it, so it offers nothing of its own.
-greeting = "שלום, כאן העוזר האוטומטי של {business_name}. השיחה נשמרת כדי שנוכל לטפל בפנייה שלך."
+# Sent once, before the first bot answer in a conversation. It says she is talking with a
+# bot. The developer chose (2026-12-29) to leave out "the conversation is saved" that spec 23
+# asks for; to be checked in the legal review before the pilot (docs/BUILD.md, decision 8).
+# The bot's answer follows it, so it offers nothing of its own.
+greeting = "היי, כאן העוזרת הדיגיטלית של {business_name} ❤️"
 
 # The fixed messages below are fallbacks: the model words these moments itself, and a fixed
 # message is sent when its wording is empty or fails the answer checks twice.
@@ -59,11 +60,14 @@ cancel_confirmation = "בסדר, ביטלתי את הבקשה. אם תרצי, א
 
 # Asking for a detail when the model gave no usable wording. {field} is its Hebrew name.
 ask_detail = "כדי שהמזכירה תוכל לטפל בבקשה, אשמח לדעת: {field}"
+# The one general request in an upgrade or styling, and the same with her name.
+ask_general = "אשמח שתכתבי לי מה את צריכה, וכל פרט על הפאה שיכול לעזור לנו להבין."
+ask_general_and_name = "אשמח שתכתבי לי מה את צריכה, וכל פרט על הפאה שיכול לעזור לנו להבין, ואיך קוראים לך."
 
 # Messages that waited while the secretary was available or on a closed day: before
 # answering, the bot asks once whether she already got an answer. It replaces the greeting,
 # so it also says that the conversation is saved (decision 10 of the build document).
-after_hours_check = "שלום, כאן העוזר האוטומטי של {business_name}. ראיתי שכתבת מוקדם יותר. האם קיבלת מענה? אם לא, אשמח לעזור או להעביר את הבקשה למזכירה. השיחה נשמרת כדי שנוכל לטפל בפנייה שלך."
+after_hours_check = "היי, כאן העוזרת הדיגיטלית של {business_name} ❤️ ראיתי שכתבת מוקדם יותר. האם קיבלת מענה? אם לא, אשמח לעזור או להעביר את הבקשה למזכירה. השיחה נשמרת כדי שנוכל לטפל בפנייה שלך."
 
 # Her answer to after_hours_check: she already got an answer. A fallback of the model's
 # wording.

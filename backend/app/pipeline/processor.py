@@ -80,6 +80,8 @@ from app.pipeline.schemas import Analysis, Answer, Intent, Language
 from app.pipeline.workflow import (
     FIELD_HINTS,
     FLOW_DESCRIPTIONS,
+    GENERAL,
+    NAME,
     STEP_CONFIRM_SAME,
     STEP_CONFIRM_SEPARATE,
     STEP_RECORDED,
@@ -750,6 +752,7 @@ async def _record(
         "change": "recorded" if created else "updated",
         "flow": FLOW_DESCRIPTIONS[write.state.flow],
         "recorded": summary or "(none)",
+        "when": _when(context),
     }
     text = await _word(llm, context, analysis, "answer_recorded", values, debug)
     messages.append(
@@ -791,6 +794,9 @@ def _note_question(decision: Decision, intent: Intent) -> None:
 
 
 def _ask_detail(names: list[str]) -> OutgoingText:
+    if GENERAL in names:
+        key = TemplateKey.ASK_GENERAL_AND_NAME if NAME in names else TemplateKey.ASK_GENERAL
+        return OutgoingText("", key)
     fields = labels()["fields"]
     words = [fields.get(name, name) for name in names]
     joined = " ו".join(words) if len(words) == 2 else ", ".join(words)
@@ -1040,6 +1046,11 @@ def _state_block(state: FlowState) -> str:
         )
     elif state.step == STEP_RECORDED:
         lines.append("the request was recorded for the secretary; she may still correct details")
+    elif state.step == GENERAL:
+        lines.append(
+            "the bot asked her, in general, to write what she needs and any detail about her "
+            "wig" + (", and her name" if NAME in state.asking() else "")
+        )
     elif state.asking():
         lines.append(f"the bot's last message asked about: {', '.join(state.asking())}")
     return "\n".join(lines)

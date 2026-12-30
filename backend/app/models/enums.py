@@ -6,6 +6,8 @@ from enum import StrEnum
 class UserRole(StrEnum):
     SECRETARY = "secretary"
     OWNER = "owner"
+    # Only plays with the bot in the demo screen. Never allowed in production.
+    DEMO = "demo"
 
 
 class ConversationStatus(StrEnum):

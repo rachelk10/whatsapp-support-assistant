@@ -3,6 +3,7 @@
     python -m app.cli create-user --email a@example.com --name "Name" --role owner
     python -m app.cli set-password --email a@example.com
     python -m app.cli set-role --email a@example.com --role secretary
+    python -m app.cli create-user --email a@example.com --name "Name" --role demo  (not in prod)
     python -m app.cli reset-mfa --email a@example.com
     python -m app.cli sync-knowledge
 
@@ -20,6 +21,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import audit
+from app.auth.deps import role_allowed_here
 from app.auth.users import build_user_manager
 from app.config import get_settings
 from app.db.session import get_engine, get_sessionmaker
@@ -35,6 +37,7 @@ class CommandError(Exception):
 async def create_user(
     db: AsyncSession, email: str, name: str, role: UserRole, password: str
 ) -> User:
+    _check_role(role)
     email = _normalize_email(email)
     if await db.scalar(select(User.id).where(func.lower(User.email) == email)):
         raise CommandError("A user with this email already exists")
@@ -57,6 +60,7 @@ async def set_password(db: AsyncSession, email: str, password: str) -> None:
 
 
 async def set_role(db: AsyncSession, email: str, role: UserRole) -> None:
+    _check_role(role)
     user = await _find_user(db, email)
     user.role = role
     await _end_sessions(db, user)
@@ -87,6 +91,11 @@ async def update_knowledge(db: AsyncSession) -> None:
     )
     if result.characters > settings.max_characters:
         print(f"Warning: the knowledge base is larger than {settings.max_characters} characters")
+
+
+def _check_role(role: UserRole) -> None:
+    if not role_allowed_here(role):
+        raise CommandError("The demo role is not allowed in production")
 
 
 def _normalize_email(email: str) -> str:

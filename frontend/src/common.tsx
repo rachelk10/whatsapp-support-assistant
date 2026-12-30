@@ -52,14 +52,19 @@ export const NO_NAME = "ללא שם";
 
 const LabelsContext = createContext<Labels | undefined>(undefined);
 
-export function LabelsProvider({ children }: { children: ReactNode }) {
+export function LabelsProvider({
+  children,
+  load = staff.labels,
+}: {
+  children: ReactNode;
+  load?: () => Promise<Labels>;
+}) {
   const [labels, setLabels] = useState<Labels>();
   useEffect(() => {
-    staff
-      .labels()
+    load()
       .then(setLabels)
       .catch(() => undefined);
-  }, []);
+  }, [load]);
   return <LabelsContext.Provider value={labels}>{children}</LabelsContext.Provider>;
 }
 

@@ -37,9 +37,12 @@ FLOW_OF_TYPE = {value: key for key, value in INQUIRY_TYPE.items()}
 
 NAME = "name"
 CONTACT_FOR = "contact_for"
+# The one general request for details, in the flows of WorkflowSettings.general_ask_flows.
+GENERAL = "details"
 # Asked, in this order. The name comes last, and only when it is needed.
 ASKED: dict[Flow, tuple[str, ...]] = {
-    Flow.PURCHASE: ("color", "length", "hair_type"),
+    # Hair type is not asked: the business works with natural hair only.
+    Flow.PURCHASE: ("color", "length"),
     Flow.UPGRADE: ("upgrade_type", "wig_details", "request_description"),
     Flow.STYLING: ("styling_service", "requested_time"),
 }
@@ -62,13 +65,18 @@ FLOW_DESCRIPTIONS = {
 FIELD_HINTS = {
     "color": "the color she wants",
     "length": "the length she wants",
-    "hair_type": "natural, synthetic or mixed hair; she may also ask for advice",
     "upgrade_type": "what she wants done: recolor, cut, restyle, repair or wash",
     "wig_details": "details of her wig, such as its color, length or age",
     "request_description": "a short description of what she would like",
     "styling_service": "which service: wash and style, style only, or styling for an event",
     "requested_time": "when she would like the styling",
     NAME: "her name, so that the secretary knows whom to get back to",
+    GENERAL: (
+        "one short, general invitation to write what she needs and any detail about her wig "
+        "that could help understand her request, in the spirit of: בינתיים, אשמח שתכתבי לי מה "
+        "את צריכה, וכל פרט על הפאה שיכול לעזור לנו להבין. Fit it to her request; do not list "
+        "or ask about specific details"
+    ),
 }
 
 STEP_CONFIRM_SAME = "confirm_same_request"
@@ -115,6 +123,8 @@ class FlowState:
 
     def asking(self) -> list[str]:
         """The details the bot's last question asked about."""
+        if self.step == GENERAL:
+            return [self.step, *self.also]
         if self.step is None or self.step not in self.order():
             return []
         return [self.step, *self.also]
@@ -143,6 +153,7 @@ class KnownInquiry:
 
 @dataclass(frozen=True)
 class Facts:
+    # A name to get back to her by: the one she gave, or her WhatsApp profile name.
     has_name: bool
     # The name was already asked in an earlier inquiry. It is asked once.
     name_asked_before: bool
@@ -365,7 +376,18 @@ def _load(s: FlowState, inquiry: KnownInquiry) -> None:
 
 def _next(s: FlowState, settings: WorkflowSettings) -> list[str]:
     """The next details to ask, in order: up to fields_per_question details of the request,
-    or the name alone. One that was asked enough times is recorded as missing."""
+    or the name alone. One that was asked enough times is recorded as missing.
+
+    In a general-ask flow the bot asks once, in general (with the name, when it is needed),
+    and whatever she then writes is recorded, with the rest listed as missing."""
+    assert s.flow is not None
+    if s.flow.value in settings.general_ask_flows:
+        missing = s.missing()
+        if s.asked.get(GENERAL, 0) > 0:
+            return []
+        if any(name != NAME for name in missing):
+            return [GENERAL, *([NAME] if NAME in missing else [])]
+        return [NAME] if NAME in missing and not s.asked.get(NAME) else []
     due = [
         name
         for name in s.missing()

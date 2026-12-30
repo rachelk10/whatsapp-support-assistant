@@ -31,6 +31,8 @@ class TemplateKey(StrEnum):
     CONFIRM_SEPARATE_REQUEST = "confirm_separate_request"
     CANCEL_CONFIRMATION = "cancel_confirmation"
     ASK_DETAIL = "ask_detail"
+    ASK_GENERAL = "ask_general"
+    ASK_GENERAL_AND_NAME = "ask_general_and_name"
     AFTER_HOURS_CHECK = "after_hours_check"
     ALREADY_ANSWERED = "already_answered"
     WHEN_TODAY = "when_today"

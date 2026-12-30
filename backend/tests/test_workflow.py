@@ -6,6 +6,7 @@ from app.config import get_settings
 from app.models.enums import HandoffReason, PartialReason
 from app.pipeline.schemas import Intent
 from app.pipeline.workflow import (
+    GENERAL,
     STEP_CONFIRM_SAME,
     STEP_CONFIRM_SEPARATE,
     STEP_RECORDED,
@@ -21,7 +22,7 @@ from tests.fakes import analysis
 
 NAMED = Facts(has_name=True, name_asked_before=False)
 UNNAMED = Facts(has_name=False, name_asked_before=False)
-PURCHASE_FIELDS = {"color": "dark_brown", "length": "shoulder", "hair_type": "natural"}
+PURCHASE_FIELDS = {"color": "dark_brown", "length": "shoulder"}
 
 
 def run(state: FlowState, intent: Intent, facts: Facts = NAMED, **changes: Any) -> Decision:
@@ -89,14 +90,14 @@ def test_two_related_details_at_a_time_in_order():
     assert (d.action, d.state.asking()) == (Action.ASK, ["color", "length"])
     assert (d.state.step, d.state.asked) == ("color", {"color": 1, "length": 1})
     d = run(d.state, Intent.PURCHASE, fields={"color": "black"})
-    assert d.state.asking() == ["length", "hair_type"]
-    assert d.state.missing() == ["length", "hair_type"]
+    assert d.state.asking() == ["length"]
+    assert d.state.missing() == ["length"]
 
 
 def test_the_name_is_asked_alone():
-    d = run(FlowState(), Intent.PURCHASE, UNNAMED, fields={"color": "black", "length": "long"})
-    assert d.state.asking() == ["hair_type"]
-    d = run(d.state, Intent.PURCHASE, UNNAMED, fields={"hair_type": "natural"})
+    d = run(FlowState(), Intent.PURCHASE, UNNAMED, fields={"color": "black"})
+    assert d.state.asking() == ["length"]
+    d = run(d.state, Intent.PURCHASE, UNNAMED, fields={"length": "long"})
     assert d.state.asking() == ["name"]
 
 
@@ -112,8 +113,6 @@ def test_a_detail_is_asked_again_once_then_recorded_as_missing():
     assert d.state.asking() == ["color", "length"]
     assert (d.state.asked["color"], d.state.asked["length"]) == (2, 2)
     d = run(d.state, Intent.PURCHASE)
-    assert d.state.asking() == ["hair_type"]
-    d = run(d.state, Intent.PURCHASE, fields={"hair_type": "mixed"})
     assert d.action == Action.RECORD
     assert d.writes[0].state.missing() == ["color", "length"]
     assert d.state.asking() == []
@@ -126,11 +125,11 @@ def test_a_question_in_the_middle_is_not_counted_as_an_answer():
 
 
 def test_a_correction_updates_the_detail_without_asking_the_rest_again():
-    state = collecting(step="hair_type", fields={"color": "black", "length": "long"})
-    state.asked = {"color": 1, "length": 1, "hair_type": 1}
+    state = collecting(step="length", fields={"color": "black"})
+    state.asked = {"color": 1, "length": 1}
     d = run(state, Intent.CORRECTION, fields={"color": "red"})
     assert d.action == Action.ASK
-    assert d.state.asking() == ["hair_type"]
+    assert d.state.asking() == ["length"]
     assert d.state.fields["color"] == "red"
 
 
@@ -159,7 +158,7 @@ def test_a_topic_switch_saves_the_previous_topic_as_a_partial_inquiry():
     assert partial.partial_reason == PartialReason.TOPIC_SWITCH
     assert d.state.flow == Flow.STYLING
     assert d.state.fields == {"styling_service": "event_styling"}
-    assert d.state.step == "requested_time"
+    assert d.state.step == GENERAL
 
 
 def test_a_topic_switch_with_nothing_collected_saves_nothing():
@@ -175,11 +174,12 @@ def test_a_return_to_a_partial_topic_updates_it_without_asking():
         FlowState(Flow.STYLING, "requested_time"), Intent.PURCHASE, facts, fields={"length": "long"}
     )
 
-    assert d.action == Action.ASK
+    # Nothing is asked again: what she gave completes the partial inquiry.
+    assert d.action == Action.RECORD
     assert d.state.inquiry_id == 5
     assert d.state.fields == {"color": "black", "length": "long"}
-    (write,) = d.writes  # the partial inquiry is brought up to date
-    assert write.state.inquiry_id == 5 and not write.complete
+    (write,) = d.writes
+    assert write.state.inquiry_id == 5 and write.complete
 
 
 def test_an_open_inquiry_of_the_same_type_asks_whether_it_is_the_same_request():
@@ -256,3 +256,43 @@ def test_a_gift_buyer_is_recorded_as_contact_for_and_details_outside_the_flow_ar
         contact_for="אשתי",
     )
     assert d.state.fields == {"styling_service": "style_only", "contact_for": "אשתי"}
+
+
+# --- Upgrade and styling: one general request, then the inquiry is recorded ---
+
+
+def test_an_upgrade_asks_once_in_general_and_records_her_reply():
+    d = run(FlowState(), Intent.UPGRADE_OR_RECOLOR, fields={"upgrade_type": "recolor"})
+    assert (d.action, d.state.asking()) == (Action.ASK, [GENERAL])
+    assert d.writes == []
+
+    d = run(d.state, Intent.UPGRADE_OR_RECOLOR, fields={"wig_details": "פאה חלקה בת שנתיים"})
+    assert d.action == Action.RECORD
+    (write,) = d.writes
+    assert write.complete
+    assert write.state.fields == {"upgrade_type": "recolor", "wig_details": "פאה חלקה בת שנתיים"}
+    assert write.state.missing() == ["request_description"]
+
+
+def test_the_general_request_includes_the_name_when_there_is_none():
+    d = run(FlowState(), Intent.STYLING, UNNAMED)
+    assert d.state.asking() == [GENERAL, "name"]
+    d = run(d.state, Intent.STYLING, UNNAMED, fields={"styling_service": "wash_and_style"})
+    assert d.action == Action.RECORD
+    assert d.writes[0].state.missing() == ["requested_time", "name"]
+
+
+def test_the_general_request_is_not_repeated_after_a_question():
+    d = run(FlowState(), Intent.STYLING)
+    d = run(d.state, Intent.GENERAL_QUESTION)
+    assert d.action == Action.RECORD  # her question is answered, and nothing is asked again
+
+
+def test_a_styling_with_every_detail_is_recorded_at_once():
+    fields = {"styling_service": "event_styling", "requested_time": "יום שלישי"}
+    assert run(FlowState(), Intent.STYLING, fields=fields).action == Action.RECORD
+
+
+def test_a_purchase_is_still_asked_detail_by_detail():
+    d = run(FlowState(), Intent.PURCHASE)
+    assert d.state.asking() == ["color", "length"]

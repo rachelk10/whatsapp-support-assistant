@@ -12,13 +12,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.deps import require_staff
 from app.db.session import get_db
 from app.errors import ApiError
-from app.models import Customer, Inquiry, InquiryNote, User
+from app.models import Customer, Inquiry, InquiryNote, Message, User
 from app.models.enums import (
     HandoffReason,
     InquiryPriority,
     InquiryStatus,
     InquiryType,
+    MessageType,
     PartialReason,
+    SenderRole,
 )
 from app.routes.common import Page, Paging, paging
 
@@ -65,6 +67,13 @@ class NoteOut(BaseModel):
     created_at: datetime
 
 
+class CustomerMessageOut(BaseModel):
+    id: int
+    type: MessageType
+    text: str | None
+    created_at: datetime
+
+
 class InquiryOut(InquiryItem):
     handoff_reason: HandoffReason | None
     partial_reason: PartialReason | None
@@ -76,6 +85,9 @@ class InquiryOut(InquiryItem):
     is_sensitive: bool
     closed_at: datetime | None
     notes: list[NoteOut]
+    # What she wrote about this inquiry, word for word: the bot's summary has only the
+    # details it recorded, and an inquiry handed to the secretary may record none.
+    customer_messages: list[CustomerMessageOut]
 
 
 class StatusIn(BaseModel):
@@ -166,7 +178,7 @@ async def _inquiry(db: AsyncSession, inquiry_id: int, *, lock: bool = False) -> 
     return inquiry
 
 
-async def _details(db: AsyncSession, inquiry: Inquiry) -> InquiryOut:
+async def inquiry_details(db: AsyncSession, inquiry: Inquiry) -> InquiryOut:
     customer = await db.get(Customer, inquiry.customer_id)
     assert customer is not None
     notes = await db.execute(
@@ -174,6 +186,19 @@ async def _details(db: AsyncSession, inquiry: Inquiry) -> InquiryOut:
         .join(User, User.id == InquiryNote.user_id)
         .where(InquiryNote.inquiry_id == inquiry.id)
         .order_by(InquiryNote.created_at, InquiryNote.id)
+    )
+    message_ids = [i for i in inquiry.details.get("message_ids", []) if isinstance(i, int)]
+    messages = (
+        await db.scalars(
+            select(Message)
+            .where(
+                Message.id.in_(message_ids),
+                Message.sender_role == SenderRole.CUSTOMER,
+            )
+            .order_by(Message.created_at, Message.id)
+        )
+        if message_ids
+        else []
     )
     return InquiryOut(
         **_item(inquiry, customer),
@@ -189,6 +214,10 @@ async def _details(db: AsyncSession, inquiry: Inquiry) -> InquiryOut:
             NoteOut(id=note.id, author=name, text=note.text, created_at=note.created_at)
             for note, name in notes
         ],
+        customer_messages=[
+            CustomerMessageOut(id=m.id, type=m.type, text=m.text, created_at=m.created_at)
+            for m in messages
+        ],
     )
 
 
@@ -196,7 +225,7 @@ async def _details(db: AsyncSession, inquiry: Inquiry) -> InquiryOut:
 async def get_inquiry(
     inquiry_id: int, _: User = Depends(require_staff), db: AsyncSession = Depends(get_db)
 ) -> InquiryOut:
-    return await _details(db, await _inquiry(db, inquiry_id))
+    return await inquiry_details(db, await _inquiry(db, inquiry_id))
 
 
 @router.patch("/{inquiry_id}/status")
@@ -214,7 +243,7 @@ async def change_status(
     inquiry.closed_at = func.now() if body.status in CLOSED_STATUSES else None
     await db.commit()
     await db.refresh(inquiry)
-    return await _details(db, inquiry)
+    return await inquiry_details(db, inquiry)
 
 
 @router.patch("/{inquiry_id}")
@@ -229,7 +258,7 @@ async def update_inquiry(
     inquiry.customer_visible_status = text or None
     await db.commit()
     await db.refresh(inquiry)
-    return await _details(db, inquiry)
+    return await inquiry_details(db, inquiry)
 
 
 @router.post("/{inquiry_id}/notes", status_code=201)

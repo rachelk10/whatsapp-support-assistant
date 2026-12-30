@@ -42,7 +42,6 @@ Fill `extracted` only with details given in the latest customer messages, never 
 - `color_raw`: her own words for the color, when she described it.
 - `length`: `short`, `chin` (to the chin), `shoulder` (to the shoulders), `mid_back` (to the middle of the back), `long`, `custom`. For a length in centimeters, the closest value, and the number in `length_cm`.
 - `length_cm`: a length she gave in centimeters.
-- `hair_type`: `natural`, `synthetic`, `mixed`, `unknown` (she does not know), `consult` (she wants advice).
 - `model_or_image`: a model name, or what an image she sent shows.
 - `preferences`: other wishes for a new wig.
 - `upgrade_type`: `recolor`, `cut`, `restyle`, `repair`, `wash`, `other`.

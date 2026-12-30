@@ -142,9 +142,9 @@ Three collection flows, questions from the knowledge base, and complaints. Every
 
 | Flow | Fields (asked) | Notes |
 |---|---|---|
-| Buying a wig (`purchase`) | Name if missing, color, length, hair type | A model or image and additional preferences are captured if provided, and not asked |
-| Upgrade or recolor (`upgrade`) | Name if missing, upgrade type, wig details, description of the request | A preferred time is captured if provided |
-| Styling (`styling`) | Name if missing, service type, requested time | The secretary coordinates the appointment |
+| Buying a wig (`purchase`) | Name if missing, color, length (*hair type removed 2026-12-30 at the developer's request: the business works with natural hair only*) | A model or image and additional preferences are captured if provided, and not asked |
+| Upgrade or recolor (`upgrade`) | Name if missing, upgrade type, wig details, description of the request | A preferred time is captured if provided. *Changed 2026-12-30 at the developer's request: the fields are not asked one by one. The bot asks once, in general, for what she needs and any detail about her wig (with her name if needed), records what she then writes, and lists the rest as missing (`general_ask_flows` in `app.toml`)* |
+| Styling (`styling`) | Name if missing, service type, requested time | The secretary coordinates the appointment. *Asked once, in general, like an upgrade (changed 2026-12-30)* |
 | General or price question | No fields | Answered from the approved knowledge base. No answer in the base: a `general_question` inquiry with no details |
 | Complaint (`complaint`) | What happened, when, order if any, images | Immediate handoff, priority `urgent`, email alert |
 | Refund and warranty (`refund_warranty`) | Order details, description of the problem, images | The bot neither approves nor denies. It shows a policy only if it is verbatim in the knowledge base |
@@ -156,7 +156,7 @@ Three collection flows, questions from the knowledge base, and complaints. Every
 
 - One question at a time, two related ones at most. Several details in one message are all captured.
 - Correcting a detail updates it without asking again about the rest.
-- The customer's name is asked once, in the first inquiry, if there is no approved name. The WhatsApp profile name is not considered approved.
+- The customer's name is asked once, in the first inquiry, if there is no approved name and no WhatsApp profile name. *Changed 2026-12-30 at the developer's request: a profile name is enough not to ask.* The WhatsApp profile name is still not considered approved: it is not stored as her name.
 - After two to three misunderstandings at the same step, hand off to the secretary.
 - When all asked fields have been collected, the inquiry is created immediately. The bot tells the customer what was recorded and that she can correct it, in one or two natural sentences worded by the model from the recorded fields only (the fixed list in `summary_created` is the fallback). A late correction updates the inquiry and sets `updated_after_creation`.
 - A person who says she is buying a gift or is writing on someone else's behalf: `contact_for` is stored on the inquiry, and the customer's name is not overwritten.
@@ -247,7 +247,7 @@ Handoff to the secretary is a regular outcome of a conversation, not a failure. 
 
 **What is sent to the customer.** One handoff message: what was recorded, that the secretary will get back to her, and during closed hours roughly when. The bot does not promise an exact time and does not promise an outcome.
 
-**Model wording with fixed fallbacks.** So that the bot does not sound like a form, the moments the server decides (a handoff, a recorded request, a price that is not in the base, a reply after a handoff) are worded by the model in its own words, from the facts the server gives it, and go through the answer checks like any free-form answer. If the wording is empty, fails the checks twice or the model does not respond, the fixed template for that moment is sent instead, with no further handoff. What must be said is set in the prompt instructions, not in fixed sentences. Messages that must be exact stay fixed templates: the opening message (that she is talking with a bot and the conversation is saved), the model-failure message, and confirmations such as a cancellation or "is it the same request?". The cost: one more model call for a handoff and for a recorded request.
+**Model wording with fixed fallbacks.** So that the bot does not sound like a form, the moments the server decides (a handoff, a recorded request, a price that is not in the base, a reply after a handoff) are worded by the model in its own words, from the facts the server gives it, and go through the answer checks like any free-form answer. If the wording is empty, fails the checks twice or the model does not respond, the fixed template for that moment is sent instead, with no further handoff. What must be said is set in the prompt instructions, not in fixed sentences. Messages that must be exact stay fixed templates: the opening message (that she is talking with a bot; *changed 2026-12-29 at the developer's request: the wording is "היי, כאן העוזרת הדיגיטלית של [שם העסק] ❤️" and no longer says that the conversation is saved, to be checked in the legal review of decision 8*), the model-failure message, and confirmations such as a cancellation or "is it the same request?". The cost: one more model call for a handoff and for a recorded request.
 
 **What the secretary receives.** In every inquiry: a short bot summary (2 to 4 lines), the collected and missing fields, the handoff reason, the priority, and images if sent. The summary is built from the structured fields and not from free model text, so that no detail can be invented in it.
 
@@ -379,8 +379,8 @@ An order intended to lead to a working system in the test chat in the middle of 
 | 5 | Whether the secretary needs replies from inside the system | No, she answers from the WhatsApp application | The secretary, when connecting the number |
 | 6 | The secretary's regular work hours and exceptions | Enter them in the interface in stage 5 | The secretary |
 | 7 | The refund and warranty policy the bot is allowed to quote | The bot does not show a policy, it only hands off | The business owner, after stage 4 |
-| 8 | Retention periods: whether 12 months is the right setting, and the legal wording of the privacy policy | 12 months, with a note for legal review | The business owner, before the pilot |
+| 8 | Retention periods: whether 12 months is the right setting, and the legal wording of the privacy policy | 12 months, with a note for legal review. Also check whether the opening message must say that the conversation is saved (removed 2026-12-29 at the developer's request, section 8) | The business owner, before the pilot |
 | 9 | Whether the pilot requires a baseline measurement (how many inquiries the secretary handles now) | A manual report of one week before activation | The business owner |
-| 10 | The wording of the `after_hours_check` message and the business name that appears in it | "שלום, כאן העוזר האוטומטי של [שם העסק]. ראיתי שכתבת מוקדם יותר. האם קיבלת מענה? אם לא, אשמח לעזור או להעביר את הבקשה למזכירה." (Hello, this is the automatic assistant of [business name]. I saw that you wrote earlier. Did you get an answer? If not, I will be happy to help or pass your request to the secretary.) | The business owner and the secretary, before stage 5 |
+| 10 | The wording of the `after_hours_check` message and the business name that appears in it | **Set 2026-12-29:** business name "חני קניג"; the message opens "היי, כאן העוזרת הדיגיטלית של [שם העסק] ❤️" and goes on as before. Earlier default: "שלום, כאן העוזר האוטומטי של [שם העסק]. ראיתי שכתבת מוקדם יותר. האם קיבלת מענה? אם לא, אשמח לעזור או להעביר את הבקשה למזכירה." (Hello, this is the automatic assistant of [business name]. I saw that you wrote earlier. Did you get an answer? If not, I will be happy to help or pass your request to the secretary.) | The business owner and the secretary, before stage 5 |
 
 **What to do now.** Stage 1 can be started today. Of the decisions, the most urgent are 1 (because Meta's approval involves waiting time) and 3 (because it determines the LLM provider code). The others are needed from stage 2 onward.

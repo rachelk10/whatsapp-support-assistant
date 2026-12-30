@@ -55,6 +55,8 @@ def require_role(*roles: UserRole) -> Callable[..., User]:
     """Dependency for every protected route: a full login (MFA included) and one of the roles."""
 
     async def check(login: Login = Depends(get_login)) -> User:
+        if not role_allowed_here(login.user.role):
+            raise ApiError(403, "forbidden", "Not allowed for this role")
         if login.state != AuthState.OK:
             raise ApiError(403, login.state.value, "Two-step authentication is not complete")
         if login.user.role not in roles:
@@ -66,3 +68,10 @@ def require_role(*roles: UserRole) -> Callable[..., User]:
 
 require_staff = require_role(UserRole.SECRETARY, UserRole.OWNER)
 require_owner = require_role(UserRole.OWNER)
+# The owner may open the demo screen too, to see what the demo user sees.
+require_demo = require_role(UserRole.DEMO, UserRole.OWNER)
+
+
+def role_allowed_here(role: UserRole) -> bool:
+    """The demo role exists for the demo screen, which production does not have."""
+    return not (role == UserRole.DEMO and get_settings().environment == "prod")

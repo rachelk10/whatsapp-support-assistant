@@ -537,3 +537,187 @@ form.clock {
     margin-top: 0.4rem;
   }
 }
+
+/* --- Demo screen: a chat that looks like WhatsApp, for the business owner --- */
+
+.demo-intro p {
+  margin: 0;
+  color: #555;
+}
+
+.demo-notice {
+  padding: 0.75rem 1rem;
+  background: #fff4d6;
+  border-radius: 8px;
+}
+
+.demo-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (max-width: 50rem) {
+  .demo-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.demo-phone {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #efeae2;
+  border-radius: 12px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 15%);
+}
+
+.demo-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  height: 60vh;
+  min-height: 22rem;
+  overflow-y: auto;
+  margin: 0;
+  padding: 1rem;
+  list-style: none;
+}
+
+.demo-empty {
+  align-self: center;
+  margin-top: 2rem;
+  padding: 0.5rem 0.75rem;
+  color: #555;
+  background: #fff8;
+  border-radius: 8px;
+}
+
+.demo-bubble {
+  max-width: 80%;
+  padding: 0.4rem 0.6rem 0.25rem;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 1px 1px rgb(0 0 0 / 10%);
+}
+
+/* Her messages on the left (end in RTL), as on WhatsApp in Hebrew. */
+.demo-bubble.customer {
+  align-self: flex-end;
+  background: #d9fdd3;
+}
+
+.demo-bubble.bot,
+.demo-bubble.secretary {
+  align-self: flex-start;
+}
+
+.demo-from {
+  font-size: 0.8rem;
+  font-weight: bold;
+  color: #35524a;
+}
+
+.demo-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.demo-time {
+  font-size: 0.7rem;
+  color: #777;
+  text-align: left;
+}
+
+.demo-typing {
+  color: #777;
+  font-style: italic;
+}
+
+.demo-end {
+  min-height: 1px;
+}
+
+.demo-compose {
+  flex-direction: row;
+  gap: 0.5rem;
+  padding: 0.6rem;
+  background: #f0f0f0;
+}
+
+.demo-compose input {
+  flex: 1;
+  border-radius: 20px;
+  border-color: #ddd;
+}
+
+.demo-compose button {
+  border-radius: 20px;
+}
+
+.demo-restart {
+  align-self: center;
+  margin: 0.25rem 0 0.5rem;
+}
+
+.demo-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1rem;
+  background: #fff;
+  border-radius: 8px;
+}
+
+.demo-side h2 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.demo-inquiries {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.demo-inquiries a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.6rem;
+  color: inherit;
+  text-decoration: none;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+}
+
+.demo-inquiries a:hover {
+  background: #f5f5f4;
+}
+
+.demo-when {
+  margin-inline-start: auto;
+  font-size: 0.8rem;
+  color: #777;
+}
+
+.customer-words {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.customer-words li {
+  padding: 0.5rem 0.75rem;
+  background: #fff;
+  border-inline-start: 3px solid #35524a;
+  border-radius: 4px;
+}

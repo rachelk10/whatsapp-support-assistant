@@ -1,6 +1,6 @@
 import { useCallback, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { errorText, staff, type InquiryStatus, type Priority } from "./api";
+import { errorText, staff, type Inquiry, type InquiryStatus, type Priority } from "./api";
 import {
   ErrorLine,
   NO_NAME,
@@ -169,7 +169,6 @@ export function InquiryDetails() {
 
   if (!inquiry) return error ? <ErrorLine text={error} /> : <p>טוען...</p>;
 
-  const fields = Object.entries(inquiry.fields);
   return (
     <section>
       <p>
@@ -232,32 +231,7 @@ export function InquiryDetails() {
         )}
       </dl>
 
-      {inquiry.summary && (
-        <>
-          <h2>סיכום הבוט</h2>
-          <p className="summary">{inquiry.summary}</p>
-        </>
-      )}
-
-      <h2>פרטים שנאספו</h2>
-      {fields.length === 0 ? (
-        <p className="empty">לא נאספו פרטים.</p>
-      ) : (
-        <dl className="details">
-          {fields.map(([name, value]) => (
-            <div key={name} className="pair">
-              <dt>{labels.field(name)}</dt>
-              <dd className="summary">{labels.value(name, value)}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      {inquiry.missing_fields.length > 0 && (
-        <p>
-          <strong>חסר: </strong>
-          {inquiry.missing_fields.map(labels.field).join(", ")}
-        </p>
-      )}
+      <InquiryFacts inquiry={inquiry} />
 
       <h2>מה הבוט רשאי לומר ללקוחה על הסטטוס</h2>
       <form className="text-form" onSubmit={saveVisible}>
@@ -301,5 +275,64 @@ export function InquiryDetails() {
         </button>
       </form>
     </section>
+  );
+}
+
+const MESSAGE_TYPES: Record<string, string> = {
+  image: "תמונה",
+  audio: "הודעה קולית",
+  video: "סרטון",
+  document: "קובץ",
+  sticker: "מדבקה",
+  location: "מיקום",
+};
+
+/** The bot summary, the collected and missing details, and her own words. */
+export function InquiryFacts({ inquiry }: { inquiry: Inquiry }) {
+  const labels = useLabels();
+  const fields = Object.entries(inquiry.fields);
+  return (
+    <>
+      {inquiry.summary && (
+        <>
+          <h2>סיכום הבוט</h2>
+          <p className="summary">{inquiry.summary}</p>
+        </>
+      )}
+
+      <h2>פרטים שנאספו</h2>
+      {fields.length === 0 ? (
+        <p className="empty">לא נאספו פרטים.</p>
+      ) : (
+        <dl className="details">
+          {fields.map(([name, value]) => (
+            <div key={name} className="pair">
+              <dt>{labels.field(name)}</dt>
+              <dd className="summary">{labels.value(name, value)}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {inquiry.missing_fields.length > 0 && (
+        <p>
+          <strong>חסר: </strong>
+          {inquiry.missing_fields.map(labels.field).join(", ")}
+        </p>
+      )}
+
+      {inquiry.customer_messages.length > 0 && (
+        <>
+          <h2>מה הלקוחה כתבה</h2>
+          <ul className="customer-words">
+            {inquiry.customer_messages.map((m) => (
+              <li key={m.id}>
+                <div className="meta">{dateTime(m.created_at)}</div>
+                <div className="summary">{m.text ?? `(${MESSAGE_TYPES[m.type] ?? "הודעה"})`}</div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
   );
 }

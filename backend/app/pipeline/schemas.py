@@ -104,7 +104,6 @@ class Extracted(BaseModel):
     color_raw: str | None
     length: Length | None
     length_cm: int | None
-    hair_type: HairType | None
     model_or_image: str | None
     preferences: str | None
     upgrade_type: UpgradeType | None

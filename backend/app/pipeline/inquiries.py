@@ -60,6 +60,7 @@ class PurchaseDetails(_Details):
     color_raw: Text = None
     length: Length | None = None
     length_cm: int | None = Field(default=None, gt=0, lt=200)
+    # No longer asked or extracted; kept so that older inquiries still validate.
     hair_type: HairType | None = None
     model_or_image: Text = None
     preferences: Text = None
@@ -210,7 +211,8 @@ async def load_facts(
         and (inquiry.conversation_id == conversation.id or inquiry.created_at >= since)
     )
     return Facts(
-        has_name=bool(customer.display_name),
+        # The profile name is not her approved name, but it is enough not to ask for one.
+        has_name=bool(customer.display_name or (customer.profile_name or "").strip()),
         name_asked_before=any(i.details.get("asked", {}).get(NAME) for i in inquiries),
         open_inquiries=known,
     )

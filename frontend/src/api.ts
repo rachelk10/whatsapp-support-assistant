@@ -4,7 +4,7 @@ export interface Me {
   id: number;
   name: string;
   email: string;
-  role: "owner" | "secretary";
+  role: "owner" | "secretary" | "demo";
   mfa_enabled: boolean;
   state: AuthState;
 }
@@ -182,6 +182,8 @@ export interface Inquiry extends InquiryItem {
   is_sensitive: boolean;
   closed_at: string | null;
   notes: Note[];
+  /** What she wrote about this inquiry, word for word. */
+  customer_messages: { id: number; type: string; text: string | null; created_at: string }[];
 }
 
 export interface InquiryFilter {
@@ -331,6 +333,38 @@ export const staff = {
   addException: (exception: ScheduleException) =>
     request<ScheduleException>("POST", "/bot/exceptions", exception),
   removeException: (id: number) => request<void>("DELETE", `/bot/exceptions/${id}`),
+};
+
+export interface DemoMessage {
+  id: number;
+  sender_role: SenderRole;
+  text: string | null;
+  created_at: string;
+}
+
+export interface DemoInquiry {
+  id: number;
+  type: string;
+  priority: Priority;
+  is_complete: boolean;
+  created_at: string;
+}
+
+export interface DemoChat {
+  messages: DemoMessage[];
+  bot_typing: boolean;
+  bot_mode: BotMode;
+  inquiries: DemoInquiry[];
+}
+
+/** The demo screen: the business owner plays a customer. Not in production. */
+export const demo = {
+  chat: () => request<DemoChat>("GET", "/demo/chat"),
+  send: (text: string, clientMessageId: string) =>
+    request<void>("POST", "/demo/messages", { text, client_message_id: clientMessageId }),
+  newConversation: () => request<void>("POST", "/demo/new-conversation"),
+  inquiry: (id: number) => request<Inquiry>("GET", `/demo/inquiries/${id}`),
+  labels: () => request<Labels>("GET", "/demo/labels"),
 };
 
 export const owner = {

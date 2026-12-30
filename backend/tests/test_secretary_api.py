@@ -192,6 +192,38 @@ async def test_a_missing_inquiry(client, secretary):
     assert (await client.get(f"{API}/inquiries/999")).status_code == 404
 
 
+async def test_the_inquiry_shows_her_own_words(client, db, secretary):
+    """A handed-off inquiry may record no details: her messages, word for word, are there."""
+    customer = await make_customer(db, "דנה")
+    conversation = await make_conversation(db, customer)
+    first = message(conversation, SenderRole.CUSTOMER, "מה עם ההזמנה שלי?")
+    bot = message(conversation, SenderRole.BOT, "העברתי למזכירה")
+    later = message(conversation, SenderRole.CUSTOMER, "הזמנתי פאה חלקה לפני חודש")
+    unrelated = message(conversation, SenderRole.CUSTOMER, "שאלה אחרת")
+    db.add_all([first, bot, later, unrelated])
+    await db.flush()
+    item = inquiry(
+        customer,
+        conversation,
+        type=InquiryType.ORDER_STATUS,
+        details={"fields": {}, "message_ids": [first.id, bot.id, later.id]},
+    )
+    db.add(item)
+    await db.commit()
+
+    details = (await client.get(f"{API}/inquiries/{item.id}")).json()
+    assert [m["text"] for m in details["customer_messages"]] == [
+        "מה עם ההזמנה שלי?",
+        "הזמנתי פאה חלקה לפני חודש",
+    ]
+
+    # A collected inquiry keeps no message ids: its details are the fields.
+    collected = inquiry(customer, conversation)
+    db.add(collected)
+    await db.commit()
+    assert (await client.get(f"{API}/inquiries/{collected.id}")).json()["customer_messages"] == []
+
+
 # --- Conversations ---
 
 
