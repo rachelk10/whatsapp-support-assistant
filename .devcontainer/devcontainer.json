@@ -1,0 +1,16 @@
+{
+  // GitHub Codespaces: runs the whole system (docker compose) for demos.
+  // Secrets come from Codespaces secrets (OPENAI_API_KEY), never from the repository.
+  "name": "wigbot demo",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "features": {
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "hostRequirements": { "cpus": 2, "memory": "8gb" },
+  "forwardPorts": [8080, 8025],
+  "portsAttributes": {
+    "8080": { "label": "interface", "onAutoForward": "notify" },
+    "8025": { "label": "mailpit (emails)", "onAutoForward": "silent" }
+  },
+  "postStartCommand": "bash .devcontainer/start.sh"
+}
