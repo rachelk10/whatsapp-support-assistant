@@ -122,7 +122,7 @@ export function TestChat() {
               {chat?.messages.map((message) => (
                 <MessageItem key={message.id} message={message} />
               ))}
-              {chat?.bot_typing && <li className="message bot typing">מקליד...</li>}
+              {chat?.bot_typing && <li className="message bot typing">מקלידה...</li>}
               {chat && chat.messages.length === 0 && <li className="empty">אין עדיין הודעות</li>}
             </ol>
             <TextForm
